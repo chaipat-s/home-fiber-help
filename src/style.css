@@ -1,0 +1,61 @@
+
+/* Customer call screen: a full-bleed camera, so it has its own small, prefixed stylesheet. */
+html, body { margin: 0; height: 100%; background: #0b1220; }
+.fv-call {
+	--fv-accent: #17b26a;
+	--fv-ink: #0b1220;
+	position: relative;
+	height: 100dvh;
+	min-height: 560px;
+	overflow: hidden;
+	background: radial-gradient(120% 80% at 50% 0%, #1b2a41 0%, #0b1220 70%);
+	color: #fff;
+	font-family: "IBM Plex Sans Thai", "Noto Sans Thai", system-ui, sans-serif;
+	border-radius: 0;
+}
+.fv-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.fv-hidden { opacity: 0; }
+.fv-shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,.45) 0%, rgba(0,0,0,0) 22%, rgba(0,0,0,0) 55%, rgba(0,0,0,.65) 100%); pointer-events: none; }
+.fv-top { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: center; padding: 18px 20px; z-index: 2; }
+.fv-brand { font-weight: 600; letter-spacing: .2px; font-size: 15px; opacity: .92; }
+.fv-watch { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; padding: 6px 12px; border-radius: 999px; background: rgba(0,0,0,.4); backdrop-filter: blur(8px); }
+.fv-watch i { width: 8px; height: 8px; border-radius: 50%; background: var(--fv-accent); box-shadow: 0 0 0 0 rgba(23,178,106,.7); animation: fv-pulse 1.6s infinite; }
+.fv-watch-talk i { background: #7cc4ff; box-shadow: 0 0 0 0 rgba(124,196,255,.7); }
+@keyframes fv-pulse { 0% { box-shadow: 0 0 0 0 rgba(23,178,106,.6); } 70% { box-shadow: 0 0 0 10px rgba(23,178,106,0); } 100% { box-shadow: 0 0 0 0 rgba(23,178,106,0); } }
+
+.fv-start { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 18px; padding: 28px 24px 36px; z-index: 1; }
+.fv-hero { display: flex; flex-direction: column; gap: 10px; margin-bottom: auto; margin-top: 30%; }
+.fv-hero-icon { width: 64px; height: 64px; border-radius: 20px; display: grid; place-items: center; font-size: 30px; background: rgba(23,178,106,.16); color: var(--fv-accent); }
+.fv-hero h1 { font-size: 28px; line-height: 1.25; font-weight: 700; margin: 6px 0 0; }
+.fv-hero p { font-size: 16px; line-height: 1.55; opacity: .8; margin: 0; }
+.fv-error { color: #ffb4a8; opacity: 1 !important; }
+.fv-primary { height: 56px; border: 0; border-radius: 16px; background: var(--fv-accent); color: #fff; font-size: 18px; font-weight: 600; cursor: pointer; }
+.fv-primary:active { transform: scale(.99); }
+.fv-fine { font-size: 12px; line-height: 1.5; opacity: .6; text-align: center; margin: 0; }
+.fv-connecting { position: absolute; inset: 0; display: grid; place-items: center; font-size: 16px; z-index: 1; }
+
+.fv-captions { position: absolute; left: 16px; right: 16px; bottom: 232px; display: flex; flex-direction: column; gap: 8px; z-index: 2; pointer-events: none; }
+.fv-captions p { margin: 0; font-size: 15px; line-height: 1.45; padding: 8px 12px; border-radius: 14px; max-width: 88%; backdrop-filter: blur(10px); }
+.fv-cap-me { align-self: flex-end; background: rgba(255,255,255,.18); }
+.fv-cap-agent { align-self: flex-start; background: rgba(11,18,32,.62); }
+
+.fv-card, .fv-sheet { position: absolute; left: 16px; right: 16px; bottom: 112px; z-index: 2; display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; border-radius: 20px; background: rgba(255,255,255,.96); color: var(--fv-ink); box-shadow: 0 12px 40px rgba(0,0,0,.35); animation: fv-up .28s ease-out; }
+.fv-card strong, .fv-sheet strong { font-size: 18px; line-height: 1.35; }
+.fv-card span, .fv-sheet span { font-size: 15px; line-height: 1.45; color: #3b4558; }
+.fv-card-step, .fv-sheet-kicker { font-size: 12px !important; font-weight: 600; letter-spacing: .3px; color: var(--fv-accent) !important; text-transform: uppercase; }
+.fv-card-done { background: #eafaf2; }
+.fv-sheet-ok { background: #eafaf2; }
+.fv-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 2px; }
+.fv-chip { padding: 8px 12px; border-radius: 12px; border: 1px solid #cfd6e2; font-size: 15px !important; color: var(--fv-ink) !important; }
+@keyframes fv-up { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+.fv-controls { position: absolute; left: 0; right: 0; bottom: 28px; display: flex; justify-content: center; gap: 24px; z-index: 2; }
+.fv-round { width: 60px; height: 60px; border-radius: 50%; border: 0; font-size: 22px; color: #fff; background: rgba(255,255,255,.2); backdrop-filter: blur(10px); cursor: pointer; }
+.fv-round-on { background: #fff; color: var(--fv-ink); }
+.fv-hang { background: #e5484d; }
+
+/* Technician tablet: one frame image style. */
+.fv-evidence { width: 100%; max-height: 320px; object-fit: cover; border-radius: 12px; }
+
+.fv-pow { position: absolute; bottom: 10px; left: 0; right: 0; text-align: center; font-size: 11px; opacity: .45; z-index: 1; }
+[hidden] { display: none !important; }

@@ -1,0 +1,8 @@
+{
+  "name": "home-fiber-help",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node build.mjs" },
+  "dependencies": { "@wonderful/web": "0.3.34" },
+  "devDependencies": { "esbuild": "^0.25.0" }
+}

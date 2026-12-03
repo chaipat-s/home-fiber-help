@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<title>ช่วยเหลือเน็ตบ้าน</title>
+<link rel="stylesheet" href="style.css?v=__V__">
+</head>
+<body>
+<div class="fv-call" id="app" data-state="idle">
+  <video id="video" class="fv-video fv-hidden" playsinline muted></video>
+  <div class="fv-shade" id="shade" hidden></div>
+  <header class="fv-top">
+    <span class="fv-brand">ช่วยเหลือเน็ตบ้าน</span>
+    <span class="fv-watch" id="watch" hidden><i></i><span id="watchText">กำลังดูภาพ</span></span>
+  </header>
+
+  <section class="fv-start" id="start">
+    <div class="fv-hero">
+      <div class="fv-hero-icon" aria-hidden="true">◎</div>
+      <h1 id="title">ให้เราช่วยดูเราเตอร์ของคุณ</h1>
+      <p id="lead">เปิดกล้องหลัง แล้วส่องไปที่เราเตอร์ ผู้ช่วย AI จะดูไฟสถานะและแนะนำทีละขั้นตอน</p>
+      <p class="fv-error" id="error" hidden></p>
+    </div>
+    <button type="button" class="fv-primary" id="go">เริ่มวิดีโอคอล</button>
+    <p class="fv-fine">การสนทนานี้ใช้ผู้ช่วย AI ภาพจากกล้องและเสียงถูกประมวลผลเพื่อช่วยแก้ปัญหา กรุณาอย่าถ่ายบุคคลหรือเอกสาร</p>
+  </section>
+
+  <div class="fv-connecting" id="connecting" hidden>กำลังเชื่อมต่อ…</div>
+
+  <div id="live" hidden>
+    <div class="fv-captions" aria-live="polite">
+      <p class="fv-cap-me" id="capMe" hidden></p>
+      <p class="fv-cap-agent" id="capAgent" hidden></p>
+    </div>
+    <div class="fv-card" id="card" hidden>
+      <span class="fv-card-step" id="cardStep"></span>
+      <strong id="cardTitle"></strong>
+      <span id="cardText"></span>
+    </div>
+    <div class="fv-sheet" id="slots" hidden>
+      <span class="fv-sheet-kicker">เลือกเวลานัดช่าง</span>
+      <div class="fv-chips" id="chips"></div>
+      <span class="fv-fine">บอกผู้ช่วยได้เลยว่าสะดวกช่วงไหน</span>
+    </div>
+    <div class="fv-sheet fv-sheet-ok" id="booked" hidden>
+      <span class="fv-sheet-kicker">นัดช่างเรียบร้อย</span>
+      <strong id="bookedLabel"></strong>
+      <span id="bookedTech"></span>
+    </div>
+    <footer class="fv-controls">
+      <button type="button" class="fv-round" id="mute" aria-label="ปิดไมค์">🎙</button>
+      <button type="button" class="fv-round fv-hang" id="hang" aria-label="วางสาย">✕</button>
+    </footer>
+  </div>
+  <div class="fv-pow">ผู้ช่วย AI โดย Wonderful</div>
+</div>
+<script type="module" src="app.js?v=__V__"></script>
+</body>
+</html>
