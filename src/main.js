@@ -37,12 +37,15 @@ function readState(callId, secret) {
   });
 }
 
-// Frame gate: send a frame when the picture changed (one cell is enough: a single LED), or every 4 s.
-const GW = 32, GH = 18, CELL = 28, MEAN = 2.5, KEEPALIVE_MS = 4000, MAX_SIDE = 640, QUALITY = 0.62;
+// Frame gate: send a burst when the picture changed (one cell is enough: a single LED), or every 4 s.
+// A burst is 3 frames 300 ms apart, so a blinking light shows; its last frame asks the server to read
+// the lights in the background, so the agent's look answers at once.
+const GW = 32, GH = 18, CELL = 28, MEAN = 2.5, KEEPALIVE_MS = 4000, MAX_SIDE = 960, QUALITY = 0.72;
+const BURST = 3, BURST_GAP_MS = 300;
 const big = document.createElement("canvas");
 const small = Object.assign(document.createElement("canvas"), { width: GW, height: GH });
 let lastGrid = null, lastAt = 0, seq = 0;
-function grab() {
+function grab(force = false) {
   const w = video.videoWidth, h = video.videoHeight;
   if (!w || !h) return null;
   const g = small.getContext("2d", { willReadFrequently: true });
@@ -64,7 +67,7 @@ function grab() {
     changed = cell || diff >= MEAN;
   }
   const now = Date.now();
-  if (!changed && now - lastAt < KEEPALIVE_MS) return null;
+  if (!force && !changed && now - lastAt < KEEPALIVE_MS) return null;
   lastGrid = new Uint8ClampedArray(grid);
   lastAt = now;
   const s = Math.min(1, MAX_SIDE / Math.max(w, h));
@@ -175,14 +178,31 @@ async function start() {
   lastGrid = null;
   seq = 0;
   // Frames from now on, so the agent can look from its first turn.
-  let busy = false;
+  let busy = false, reading = false;
+  const send = (f, last) =>
+    post({ op: "frame", call_id: c.id, secret: c.secret, seq: String(f.seq), diff: String(f.diff), jpeg: f.jpeg, ...(last ? { last: "1" } : {}) });
   timers.push(setInterval(async () => {
     if (busy || !call) return;
-    const f = grab();
-    if (!f) return;
+    const first = grab();
+    if (!first) return;
     busy = true;
-    await post({ op: "frame", call_id: c.id, secret: c.secret, seq: String(f.seq), diff: String(f.diff), jpeg: f.jpeg });
-    busy = false;
+    try {
+      await send(first, false);
+      for (let i = 1; i < BURST && call === c; i++) {
+        await new Promise((r) => setTimeout(r, BURST_GAP_MS));
+        const f = grab(true);
+        if (!f) break;
+        const last = i === BURST - 1 && !reading;
+        if (!last) await send(f, false);
+        else {
+          // The reply comes after the read (~2 s): do not hold the next burst for it.
+          reading = true;
+          send(f, true).finally(() => (reading = false));
+        }
+      }
+    } finally {
+      busy = false;
+    }
   }, 1000));
   timers.push(setInterval(async () => {
     if (!call) return;
