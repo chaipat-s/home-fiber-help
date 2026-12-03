@@ -10,6 +10,7 @@ await build({ entryPoints: ["src/main.js"], bundle: true, format: "esm", target:
 // The SDK loads its audio worklets next to the bundle (new URL("./worklets/…", import.meta.url)).
 for (const f of ["microphone.js", "playback.js"]) cpSync(`node_modules/@wonderful/web/voice/worklets/${f}`, `${out}/worklets/${f}`);
 cpSync("src/style.css", `${out}/style.css`);
+cpSync("src/fonts", `${out}/fonts`, { recursive: true });
 writeFileSync(`${out}/index.html`, readFileSync("src/index.html", "utf8").replaceAll("__V__", v));
 writeFileSync(`${out}/.nojekyll`, "");
 console.log(`built ${out}/ (v ${v})`);

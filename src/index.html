@@ -3,58 +3,149 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b1220">
-<title>ช่วยเหลือเน็ตบ้าน</title>
+<meta name="theme-color" content="#1E3D35">
+<meta name="robots" content="noindex, nofollow">
+<title>Fibre Help</title>
+<link rel="preload" href="fonts/Anuphan.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="style.css?v=__V__">
 </head>
 <body>
-<div class="fv-call" id="app" data-state="idle">
-  <video id="video" class="fv-video fv-hidden" playsinline muted></video>
-  <div class="fv-shade" id="shade" hidden></div>
-  <header class="fv-top">
-    <span class="fv-brand">ช่วยเหลือเน็ตบ้าน</span>
-    <span class="fv-watch" id="watch" hidden><i></i><span id="watchText">กำลังดูภาพ</span></span>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="mk" viewBox="0 0 32 32">
+    <linearGradient id="mkt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2E7464"/><stop offset="1" stop-color="#132B25"/></linearGradient>
+    <radialGradient id="mkh" cx=".2" cy="0" r="1"><stop offset="0" stop-color="#fff" stop-opacity=".2"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/></radialGradient>
+    <linearGradient id="mks" gradientUnits="userSpaceOnUse" x1="6" y1="25.5" x2="23.5" y2="8.5"><stop offset="0" stop-color="#fff" stop-opacity=".05"/><stop offset=".45" stop-color="#fff" stop-opacity=".8"/><stop offset="1" stop-color="#fff"/></linearGradient>
+    <radialGradient id="mkg"><stop offset="0" stop-color="#8CE05A" stop-opacity=".9"/><stop offset="1" stop-color="#8CE05A" stop-opacity="0"/></radialGradient>
+    <radialGradient id="mkp" cx=".78" cy=".22" r=".7"><stop offset="0" stop-color="#8CE05A" stop-opacity=".32"/><stop offset="1" stop-color="#8CE05A" stop-opacity="0"/></radialGradient>
+    <rect width="32" height="32" rx="9.5" fill="url(#mkt)"/><rect width="32" height="32" rx="9.5" fill="url(#mkh)"/><rect width="32" height="32" rx="9.5" fill="url(#mkp)"/>
+    <rect x=".5" y=".5" width="31" height="31" rx="9" fill="none" stroke="#fff" stroke-opacity=".14"/>
+    <path d="M6 25.5C14 25.5 14 8.5 23.5 8.5" fill="none" stroke="url(#mks)" stroke-width="2.9" stroke-linecap="round"/>
+    <circle cx="23.5" cy="8.5" r="8" fill="url(#mkg)"/><circle cx="23.5" cy="8.5" r="2.9" fill="#fff"/>
+  </symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol>
+  <symbol id="i-micoff" viewBox="0 0 24 24"><path d="M2 2l20 20"/><path d="M18.89 13.23A7 7 0 0 0 19 12v-2M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33M9 9v3a3 3 0 0 0 5.12 2.12"/><path d="M12 19v3"/></symbol>
+  <symbol id="i-hang" viewBox="0 0 24 24"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><path d="M22 2 2 22"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
+  <symbol id="i-sms" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24"><path d="m16 13 5.22 3.48a.5.5 0 0 0 .78-.42V7.87a.5.5 0 0 0-.75-.43L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></symbol>
+  <symbol id="i-videooff" viewBox="0 0 24 24"><path d="M10.66 6H14a2 2 0 0 1 2 2v2.5l5.25-3.06a.5.5 0 0 1 .75.43v8.26"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/><path d="m2 2 20 20"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+  <symbol id="i-router" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6.01 18H6M10.01 18H10M15 10v4M17.84 7.17a4 4 0 0 0-5.66 0M20.66 4.34a8 8 0 0 0-11.31 0"/></symbol>
+  <symbol id="i-wifioff" viewBox="0 0 24 24"><path d="M12 20h.01M8.5 16.43a5 5 0 0 1 7 0M5 12.86a10 10 0 0 1 5.17-2.69M19 12.86a10 10 0 0 0-2.01-1.53M2 8.82a15 15 0 0 1 4.18-2.65M22 8.82a15 15 0 0 0-11.29-3.76"/><path d="m2 2 20 20"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/></symbol>
+</svg>
+
+<div class="fh" id="app" data-state="idle">
+  <video id="video" class="fh-video" playsinline muted></video>
+  <div class="fh-shade" id="shade"></div>
+
+  <header class="fh-top">
+    <span class="fh-mark"><svg class="fh-mk" viewBox="0 0 32 32" aria-hidden="true"><use href="#mk"/></svg><span><b>Fibre</b>Help</span></span>
+    <div class="fh-lang" id="lang" role="group" aria-label="Language"><button type="button" data-lang="th" aria-pressed="true">ไทย</button><button type="button" data-lang="en" aria-pressed="false">EN</button></div>
+    <span class="fh-watch" id="watch"><i></i><span data-t="watching"></span></span>
   </header>
 
-  <section class="fv-start" id="start">
-    <div class="fv-hero">
-      <div class="fv-hero-icon" aria-hidden="true">◎</div>
-      <h1 id="title">ให้เราช่วยดูเราเตอร์ของคุณ</h1>
-      <p id="lead">เปิดกล้องหลัง แล้วส่องไปที่เราเตอร์ ผู้ช่วย AI จะดูไฟสถานะและแนะนำทีละขั้นตอน</p>
-      <p class="fv-error" id="error" hidden></p>
+  <!-- idle -->
+  <section class="fh-page" id="start">
+    <div class="fh-body">
+      <div class="fh-ring"><svg class="i"><use href="#i-router"/></svg></div>
+      <h1 data-t="title"></h1>
+      <p class="fh-lead" data-t="lead"></p>
+      <ol class="fh-steps">
+        <li><span><svg class="i"><use href="#i-video"/></svg></span><span data-t="st1"></span></li>
+        <li><span><svg class="i"><use href="#i-router"/></svg></span><span data-t="st2"></span></li>
+        <li><span><svg class="i"><use href="#i-check"/></svg></span><span data-t="st3"></span></li>
+      </ol>
     </div>
-    <button type="button" class="fv-primary" id="go">เริ่มวิดีโอคอล</button>
-    <p class="fv-fine">การสนทนานี้ใช้ผู้ช่วย AI ภาพจากกล้องและเสียงถูกประมวลผลเพื่อช่วยแก้ปัญหา กรุณาอย่าถ่ายบุคคลหรือเอกสาร</p>
+    <div class="fh-foot">
+      <button type="button" class="fh-btn" id="go"><svg class="i"><use href="#i-video"/></svg><span data-t="go"></span></button>
+      <p class="fh-fine"><svg class="i"><use href="#i-shield"/></svg><span data-t="privacy"></span></p>
+    </div>
   </section>
 
-  <div class="fv-connecting" id="connecting" hidden>กำลังเชื่อมต่อ…</div>
+  <!-- asking for the camera -->
+  <section class="fh-page" id="perm">
+    <div class="fh-body">
+      <div class="fh-ring"><svg class="i"><use href="#i-video"/></svg></div>
+      <h1 data-t="permH"></h1>
+      <p class="fh-lead" data-t="permP"></p>
+      <div class="fh-box fh-push"><span class="fh-row"><svg class="i"><use href="#i-mic"/></svg><span data-t="permQ"></span></span></div>
+    </div>
+    <div class="fh-foot"><button type="button" class="fh-btn fh-ghost" data-cancel><span data-t="cancel"></span></button></div>
+  </section>
 
-  <div id="live" hidden>
-    <div class="fv-captions" aria-live="polite">
-      <p class="fv-cap-me" id="capMe" hidden></p>
-      <p class="fv-cap-agent" id="capAgent" hidden></p>
+  <!-- connecting voice (camera already on behind the shade) -->
+  <section class="fh-conn" id="connecting" aria-live="polite">
+    <div>
+      <div class="fh-spin"><svg class="fh-mk" viewBox="0 0 32 32" aria-hidden="true"><use href="#mk"/></svg></div>
+      <h2 data-t="connH"></h2>
+      <p data-t="connP"></p>
+      <div class="fh-prog"><div><svg class="i"><use href="#i-check"/></svg><span data-t="connA"></span></div><div class="fh-wait"><i></i><span data-t="connB"></span></div></div>
     </div>
-    <div class="fv-card" id="card" hidden>
-      <span class="fv-card-step" id="cardStep"></span>
-      <strong id="cardTitle"></strong>
-      <span id="cardText"></span>
+    <button type="button" class="fh-cancel" data-cancel><span data-t="cancel"></span></button>
+  </section>
+
+  <!-- failed -->
+  <section class="fh-page" id="failed" role="alert">
+    <div class="fh-body">
+      <div class="fh-ring" id="errIcon"><svg class="i"><use id="errUse" href="#i-alert"/></svg></div>
+      <h1 id="errH"></h1>
+      <p class="fh-lead" id="errP"></p>
+      <div class="fh-box fh-tips" id="errTips"></div>
     </div>
-    <div class="fv-sheet" id="slots" hidden>
-      <span class="fv-sheet-kicker">เลือกเวลานัดช่าง</span>
-      <div class="fv-chips" id="chips"></div>
-      <span class="fv-fine">บอกผู้ช่วยได้เลยว่าสะดวกช่วงไหน</span>
+    <div class="fh-foot"><button type="button" class="fh-btn" data-go><svg class="i"><use href="#i-redo"/></svg><span data-t="retry"></span></button></div>
+  </section>
+
+  <!-- live -->
+  <section class="fh-live" id="live">
+    <div class="fh-seenrow"><span class="fh-seen" id="seen" hidden><svg class="i"><use href="#i-eye"/></svg><span id="seenText"></span></span></div>
+    <div class="fh-guide" id="guide" aria-hidden="true"><i></i><i></i><i></i><i></i><span data-t="guide"></span></div>
+    <div class="fh-spacer"></div>
+    <div class="fh-caps" aria-live="polite">
+      <p class="fh-cap" id="capMe" hidden></p>
+      <p class="fh-cap" id="capAgent" hidden></p>
     </div>
-    <div class="fv-sheet fv-sheet-ok" id="booked" hidden>
-      <span class="fv-sheet-kicker">นัดช่างเรียบร้อย</span>
-      <strong id="bookedLabel"></strong>
-      <span id="bookedTech"></span>
+    <div class="fh-sheet" id="card" hidden>
+      <span class="fh-kicker"><svg class="i"><use id="cardIcon" href="#i-alert"/></svg><span id="cardStep"></span></span>
+      <h3 id="cardTitle"></h3>
+      <p id="cardText"></p>
     </div>
-    <footer class="fv-controls">
-      <button type="button" class="fv-round" id="mute" aria-label="ปิดไมค์">🎙</button>
-      <button type="button" class="fv-round fv-hang" id="hang" aria-label="วางสาย">✕</button>
+    <div class="fh-sheet" id="slots" hidden>
+      <span class="fh-kicker"><svg class="i"><use href="#i-cal"/></svg><span data-t="pick"></span></span>
+      <div class="fh-chips" id="chips"></div>
+      <span class="fh-hint" data-t="sayIt"></span>
+    </div>
+    <div class="fh-sheet fh-ok" id="booked" hidden>
+      <span class="fh-kicker"><svg class="i"><use href="#i-check"/></svg><span data-t="bookedK"></span></span>
+      <h3 id="bookedLabel"></h3>
+      <p id="bookedTech"></p>
+    </div>
+    <footer class="fh-controls">
+      <button type="button" class="fh-round" id="mute" aria-pressed="false"><svg class="i"><use id="muteIcon" href="#i-mic"/></svg></button>
+      <button type="button" class="fh-round fh-hang" id="hang"><svg class="i"><use href="#i-hang"/></svg></button>
     </footer>
-  </div>
-  <div class="fv-pow">ผู้ช่วย AI โดย Wonderful</div>
+  </section>
+
+  <!-- ended -->
+  <section class="fh-page" id="ended">
+    <div class="fh-body">
+      <div class="fh-ring fh-ring-end"><svg class="i"><use href="#i-check"/></svg></div>
+      <h1 data-t="endTitle"></h1>
+      <p class="fh-lead" id="endLead"></p>
+      <div class="fh-box fh-sum" id="endSum" hidden>
+        <div><svg class="i"><use href="#i-wrench"/></svg><span id="endTech"></span></div>
+        <div><svg class="i"><use href="#i-sms"/></svg><span data-t="sumSms"></span></div>
+      </div>
+    </div>
+    <div class="fh-foot"><button type="button" class="fh-btn" data-go><svg class="i"><use href="#i-redo"/></svg><span data-t="restart"></span></button></div>
+  </section>
+
+  <div class="fh-demo" data-t="demo"></div>
 </div>
 <script type="module" src="app.js?v=__V__"></script>
 </body>

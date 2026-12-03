@@ -4,6 +4,7 @@
 // tag. Every request carries this call's own id and secret, made here.
 import { createWonderful } from "@wonderful/web";
 import config from "../config.json";
+import { T } from "./i18n.js";
 
 const $ = (id) => document.getElementById(id);
 const app = $("app");
@@ -79,48 +80,70 @@ function grab(force = false) {
 
 let client = null, session = null, voice = null, stream = null, wakeLock = null;
 let call = null; // { id, secret }
-let timers = [], stops = [], muted = false, endingTimer = 0, lastBooked = "";
+let timers = [], stops = [], muted = false, endingTimer = 0, lastBooked = null, lastState = null;
+let gen = 0; // bumps on cancel/teardown so a stale start() stops at its next await
+
+// ---------- language ----------
+let lang = "th";
+try { lang = localStorage.getItem("fh-lang") === "en" ? "en" : "th"; } catch {}
+const t = () => T[lang];
+/** Server text: the English field when the switch is EN and the server sent one, else Thai. */
+const pickEn = (o, th, en) => (lang === "en" && o?.[en]) || o?.[th] || "";
+let failKind = "";
+function setLang(l) {
+  lang = l;
+  document.documentElement.lang = l;
+  document.querySelectorAll("[data-t]").forEach((el) => { const v = t()[el.dataset.t]; if (typeof v === "string") el.textContent = v; });
+  document.querySelectorAll("[data-lang]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lang === l)));
+  $("hang").setAttribute("aria-label", t().hang);
+  $("mute").setAttribute("aria-label", muted ? t().unmute : t().mute);
+  if (failKind) showError(failKind);
+  if (app.dataset.state === "ended") renderEnded(lastEndSummary);
+  if (lastState) render(lastState);
+  try { localStorage.setItem("fh-lang", l); } catch {}
+}
 
 function show(state) {
   app.dataset.state = state;
-  const live = state === "live";
-  $("start").hidden = !(state === "idle" || state === "failed" || state === "ended");
-  $("connecting").hidden = state !== "connecting";
-  $("live").hidden = !live;
-  $("watch").hidden = !live;
-  $("shade").hidden = !(live || state === "connecting");
-  video.classList.toggle("fv-hidden", !(live || state === "connecting"));
 }
 
 function caption(role, text) {
   const el = role === "user" ? $("capMe") : $("capAgent");
-  el.textContent = text;
+  el.replaceChildren(Object.assign(document.createElement("small"), { textContent: role === "user" ? t().you : t().agent }), document.createTextNode(text));
   el.hidden = false;
 }
 
 function render(s) {
   if (!s) return;
+  lastState = s;
   const card = s.card, slots = s.slots, booked = s.booked;
+  const seen = lang === "en" && s.seen?.sees_en ? s.seen.sees_en : s.seen?.sees_th;
+  $("seen").hidden = !seen;
+  $("seenText").textContent = seen || "";
   $("booked").hidden = !booked;
   $("slots").hidden = !(slots?.length && !booked);
   $("card").hidden = !(card && !booked && !slots?.length);
+  $("guide").hidden = Boolean(booked || slots?.length || (card && !card.step));
   if (booked) {
-    $("bookedLabel").textContent = booked.label;
-    $("bookedTech").textContent = `${booked.tech_name} · ส่ง SMS ยืนยันแล้ว`;
-    lastBooked = booked.label;
+    $("bookedLabel").textContent = pickEn(booked, "label", "label_en");
+    $("bookedTech").textContent = `${booked.tech_name} · ${t().smsSent}`;
+    lastBooked = booked;
   } else if (slots?.length) {
-    $("chips").replaceChildren(...slots.map((x) => Object.assign(document.createElement("span"), { className: "fv-chip", textContent: x.label })));
+    $("chips").replaceChildren(...slots.map((x) => Object.assign(document.createElement("div"), { className: "fh-chip", textContent: pickEn(x, "label", "label_en") })));
   } else if (card) {
-    $("card").classList.toggle("fv-card-done", Boolean(card.done));
-    $("cardStep").textContent = card.done ? "✓ เรียบร้อย" : card.step ? `ขั้นที่ ${card.step}${card.total ? `/${card.total}` : ""}` : "คำแนะนำ";
-    $("cardTitle").textContent = card.title || "";
-    $("cardText").textContent = card.text || "";
+    const kind = card.done ? "ok" : card.step ? "step" : "";
+    $("card").className = `fh-sheet${kind ? ` fh-${kind}` : ""}`;
+    $("cardIcon").setAttribute("href", card.done ? "#i-check" : card.step ? "#i-wrench" : "#i-alert");
+    $("cardStep").textContent = card.done ? t().done : card.step ? t().step(card.step, card.total) : t().advice;
+    $("cardTitle").textContent = pickEn(card, "title", "title_en");
+    $("cardText").textContent = pickEn(card, "text", "text_en");
   }
   // The agent ended the call (end_call): hang up after its goodbye.
   if (s.ended && !endingTimer) endingTimer = setTimeout(() => finish(s.ended.summary), 4500);
 }
 
 function teardown() {
+  gen++;
   timers.forEach(clearInterval);
   timers = [];
   stops.forEach((f) => f());
@@ -131,50 +154,93 @@ function teardown() {
   voice = null;
   session?.close().catch(() => {});
   session = null;
-  stream?.getTracks().forEach((t) => t.stop());
+  stream?.getTracks().forEach((tr) => tr.stop());
   stream = null;
+  video.srcObject = null;
   wakeLock?.release().catch(() => {});
   wakeLock = null;
   if (call) post({ op: "end", call_id: call.id, secret: call.secret });
   call = null;
+  $("watch").classList.remove("reading");
+}
+
+let lastEndSummary = "";
+function renderEnded(summary) {
+  lastEndSummary = summary || "";
+  const b = lastBooked;
+  $("endLead").textContent = summary || (b ? t().bookedFor(pickEn(b, "label", "label_en")) : t().thanks);
+  $("endSum").hidden = !b;
+  if (b) $("endTech").textContent = t().sumTech(b.tech_name);
 }
 
 function finish(summary) {
   teardown();
-  $("title").textContent = "จบการสนทนาแล้ว";
-  $("lead").textContent = summary || (lastBooked ? `นัดหมายช่าง ${lastBooked}` : "ขอบคุณที่ใช้บริการค่ะ");
-  $("go").textContent = "เริ่มใหม่";
-  $("error").hidden = true;
+  failKind = "";
+  renderEnded(summary);
   show("ended");
 }
 
-function fail(msg) {
+function showError(kind) {
+  const [h, p, tips] = t().err[kind];
+  $("errH").textContent = h;
+  $("errP").textContent = p;
+  $("errIcon").className = `fh-ring ${kind === "cam" || kind === "mic" ? "bad" : "warn"}`;
+  $("errUse").setAttribute("href", { cam: "#i-videooff", mic: "#i-micoff", net: "#i-wifioff", hidden: "#i-phone" }[kind]);
+  $("errTips").replaceChildren(...tips.map(([a, b]) => {
+    const d = document.createElement("div");
+    d.append(Object.assign(document.createElement("b"), { textContent: a }), Object.assign(document.createElement("span"), { textContent: b }));
+    return d;
+  }));
+}
+
+function fail(kind) {
   teardown();
-  $("error").textContent = msg;
-  $("error").hidden = false;
-  $("go").textContent = "ลองอีกครั้ง";
+  failKind = kind;
+  showError(kind);
   show("failed");
 }
 
+function cancel() {
+  teardown();
+  failKind = "";
+  show("idle");
+}
+
 async function start() {
-  show("connecting");
-  lastBooked = "";
-  ["capMe", "capAgent", "card", "slots", "booked"].forEach((id) => ($(id).hidden = true));
+  const my = ++gen;
+  const stale = () => my !== gen;
+  failKind = "";
+  lastBooked = null;
+  lastState = null;
+  muted = false;
+  $("mute").setAttribute("aria-pressed", "false");
+  $("muteIcon").setAttribute("href", "#i-mic");
+  ["capMe", "capAgent", "card", "slots", "booked", "seen"].forEach((id) => ($(id).hidden = true));
+  $("guide").hidden = false;
+  show("perm");
+  let cam;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
+    cam = await navigator.mediaDevices.getUserMedia({
       audio: false,
       video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
     });
   } catch {
-    return fail("เปิดกล้องไม่ได้ กรุณาอนุญาตให้ใช้กล้อง แล้วลองอีกครั้ง");
+    if (!stale()) fail("cam");
+    return;
   }
+  if (stale()) return cam.getTracks().forEach((tr) => tr.stop());
+  stream = cam;
   video.srcObject = stream;
+  show("connecting");
   await video.play().catch(() => {});
-  wakeLock = (await navigator.wakeLock?.request("screen").catch(() => null)) ?? null;
+  const lock = (await navigator.wakeLock?.request("screen").catch(() => null)) ?? null;
+  if (stale()) return lock?.release().catch(() => {});
+  wakeLock = lock;
 
   call = { id: crypto.randomUUID(), secret: rnd(16) };
   const c = call;
   await post({ op: "start", call_id: c.id, secret: c.secret });
+  if (stale()) return;
   lastGrid = null;
   seq = 0;
   // Frames from now on, so the agent can look from its first turn.
@@ -186,6 +252,7 @@ async function start() {
     const first = grab();
     if (!first) return;
     busy = true;
+    $("watch").classList.add("reading");
     try {
       await send(first, false);
       for (let i = 1; i < BURST && call === c; i++) {
@@ -197,27 +264,34 @@ async function start() {
         else {
           // The reply comes after the read (~2 s): do not hold the next burst for it.
           reading = true;
-          send(f, true).finally(() => (reading = false));
+          send(f, true).finally(() => {
+            reading = false;
+            if (!busy) $("watch").classList.remove("reading");
+          });
         }
       }
     } finally {
       busy = false;
+      if (!reading) $("watch").classList.remove("reading");
     }
   }, 1000));
   timers.push(setInterval(async () => {
     if (!call) return;
-    render(await readState(c.id, c.secret));
+    const s = await readState(c.id, c.secret);
+    if (call === c) render(s);
   }, 1200));
 
   try {
     client ??= createWonderful({ key: config.key, agentId: config.agent_id, baseUrl: config.base_url, storageKey: "hfh-customer" });
     const old = await client.getActiveSessions("voice").catch(() => []);
     await Promise.all(old.map((s) => s.close().catch(() => {})));
+    if (stale()) return;
     session = client.createSession({ agentId: config.agent_id, modality: "voice", source: "in_website", locale: "th", metadata: { call_id: c.id, channel: "video" } });
     voice = session.connectVoice();
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("timeout")), 20000);
       let ok = false;
+      stops.push(() => clearTimeout(timer));
       stops.push(voice.subscribe((st) => {
         if (st.status === "connected" && !ok) {
           ok = true;
@@ -230,6 +304,7 @@ async function start() {
         }
       }));
     });
+    if (stale()) return;
     stops.push(session.subscribe((m) => {
       if (m.role !== "user" && m.role !== "assistant") return;
       if (m.type === "thinking" || m.type === "action") return;
@@ -238,20 +313,29 @@ async function start() {
     }, { onStatus: (s) => s === "closed" && call && finish() }));
     show("live");
   } catch (e) {
-    const code = String(e?.message || e);
-    fail(code === "permission_denied" ? "เปิดไมค์ไม่ได้ กรุณาอนุญาตให้ใช้ไมโครโฟน แล้วลองอีกครั้ง" : "เชื่อมต่อไม่สำเร็จ ลองอีกครั้งนะคะ");
+    if (stale()) return;
+    fail(String(e?.message || e) === "permission_denied" ? "mic" : "net");
   }
 }
 
-$("go").addEventListener("click", start);
-$("hang").addEventListener("click", () => finish());
-$("mute").addEventListener("click", () => {
-  muted = !muted;
-  voice?.setMuted(muted);
-  $("mute").textContent = muted ? "🔇" : "🎙";
-  $("mute").classList.toggle("fv-round-on", muted);
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("button");
+  if (!el) return;
+  if (el.id === "go" || el.hasAttribute("data-go")) start();
+  else if (el.hasAttribute("data-cancel")) cancel();
+  else if (el.dataset.lang) setLang(el.dataset.lang);
+  else if (el.id === "hang") finish();
+  else if (el.id === "mute") {
+    muted = !muted;
+    voice?.setMuted(muted);
+    el.setAttribute("aria-pressed", String(muted));
+    el.setAttribute("aria-label", muted ? t().unmute : t().mute);
+    $("muteIcon").setAttribute("href", muted ? "#i-micoff" : "#i-mic");
+  }
 });
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden" && app.dataset.state === "connecting") fail("หน้าจอถูกปิดระหว่างเชื่อมต่อ ลองอีกครั้งนะคะ");
+  const st = app.dataset.state;
+  if (document.visibilityState === "hidden" && (st === "connecting" || st === "perm") && call) fail("hidden");
 });
+setLang(lang);
 show("idle");
