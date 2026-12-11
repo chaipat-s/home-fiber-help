@@ -5,6 +5,7 @@
 import { createWonderful } from "@wonderful/web";
 import config from "../config.json";
 import { T } from "./i18n.js";
+import { startLive } from "./live/live.js";
 
 const $ = (id) => document.getElementById(id);
 const app = $("app");
@@ -83,6 +84,15 @@ let call = null; // { id, secret }
 let timers = [], stops = [], muted = false, endingTimer = 0, lastBooked = null, lastState = null;
 let gen = 0; // bumps on cancel/teardown so a stale start() stops at its next await
 
+// ---------- engine ----------
+// W = Wonderful agent + frames, wlive = Wonderful agent with Gemini 4 Live voice, live = Gemini 4 Live
+// direct (engine L). The presenter picks it in the App; ?engine=w|wlive|live overrides for a test.
+const ENGINE_ALIAS = { w: "wonderful", wonderful: "wonderful", wl: "wlive", wlive: "wlive", l: "live", live: "live" };
+const urlEngine = ENGINE_ALIAS[new URLSearchParams(location.search).get("engine") || ""] || "";
+let engine = urlEngine || "wonderful";
+if (!urlEngine) readState("", "").then((st) => { if (ENGINE_ALIAS[st?.engine]) engine = ENGINE_ALIAS[st.engine]; });
+let live = null, liveCtx = null;
+
 // ---------- language ----------
 let lang = "th";
 try { lang = localStorage.getItem("fh-lang") === "en" ? "en" : "th"; } catch {}
@@ -152,6 +162,10 @@ function teardown() {
   endingTimer = 0;
   voice?.close();
   voice = null;
+  live?.stop();
+  live = null;
+  liveCtx?.mic.close().catch(() => {});
+  liveCtx = null;
   session?.close().catch(() => {});
   session = null;
   stream?.getTracks().forEach((tr) => tr.stop());
@@ -208,6 +222,13 @@ function cancel() {
 
 async function start() {
   const my = ++gen;
+  const eng = engine;
+  // iOS only lets audio start inside the tap: make engine L's audio contexts now, before any await.
+  if (eng === "live") {
+    const ac = new AudioContext();
+    ac.resume().catch(() => {});
+    liveCtx = { mic: ac, play: ac };
+  }
   const stale = () => my !== gen;
   failKind = "";
   lastBooked = null;
@@ -239,7 +260,7 @@ async function start() {
 
   call = { id: crypto.randomUUID(), secret: rnd(16) };
   const c = call;
-  await post({ op: "start", call_id: c.id, secret: c.secret });
+  await post({ op: "start", call_id: c.id, secret: c.secret, engine: eng });
   if (stale()) return;
   lastGrid = null;
   seq = 0;
@@ -248,7 +269,7 @@ async function start() {
   const send = (f, last) =>
     post({ op: "frame", call_id: c.id, secret: c.secret, seq: String(f.seq), diff: String(f.diff), jpeg: f.jpeg, ...(last ? { last: "1" } : {}) });
   timers.push(setInterval(async () => {
-    if (busy || !call) return;
+    if (busy || !call || eng === "live") return; // engine L streams frames itself
     const first = grab();
     if (!first) return;
     busy = true;
@@ -281,12 +302,35 @@ async function start() {
     if (call === c) render(s);
   }, 1200));
 
+  if (eng === "live") {
+    try {
+      const lc = liveCtx;
+      const l = await startLive({
+        fnBase: config.fn_base, call: c, ctx: lc,
+        grab: () => grab(true),
+        saveFrame: (f) => post({ op: "frame", call_id: c.id, secret: c.secret, seq: String(f.seq), diff: String(f.diff), jpeg: f.jpeg }),
+        isMuted: () => muted,
+        onCaption: caption,
+        onLost: () => call === c && fail("net"),
+      });
+      if (stale()) return l.stop();
+      live = l;
+      show("live");
+    } catch (e) {
+      if (stale()) return;
+      fail(String(e?.message || e) === "permission_denied" ? "mic" : "net");
+    }
+    return;
+  }
+
   try {
-    client ??= createWonderful({ key: config.key, agentId: config.agent_id, baseUrl: config.base_url, storageKey: "hfh-customer" });
+    const ag = config.agents?.[eng] ?? { agent_id: config.agent_id, key: config.key };
+    if (client && client.__agent !== ag.agent_id) client = null;
+    client ??= Object.assign(createWonderful({ key: ag.key, agentId: ag.agent_id, baseUrl: config.base_url, storageKey: `hfh-customer-${eng}` }), { __agent: ag.agent_id });
     const old = await client.getActiveSessions("voice").catch(() => []);
     await Promise.all(old.map((s) => s.close().catch(() => {})));
     if (stale()) return;
-    session = client.createSession({ agentId: config.agent_id, modality: "voice", source: "in_website", locale: "th", metadata: { call_id: c.id, channel: "video" } });
+    session = client.createSession({ agentId: ag.agent_id, modality: "voice", source: "in_website", locale: "th", metadata: { call_id: c.id, channel: "video" } });
     voice = session.connectVoice();
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("timeout")), 20000);
