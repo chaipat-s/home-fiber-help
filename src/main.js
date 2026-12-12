@@ -99,6 +99,17 @@ let call = null; // { id, secret }
 let timers = [], stops = [], muted = false, endingTimer = 0, lastBooked = null, lastState = null, polling = false;
 let gen = 0; // bumps on cancel/teardown so a stale start() stops at its next await
 
+// Test timeline (scripts/call-log.py): what the page saw and when Fah spoke, sent every 2 s in one
+// form post at a time. No transcripts or images.
+let evq = [], evBusy = false, lastKey = "";
+const ev = (k, extra = {}) => { if (call) evq.push({ t: Date.now(), k, ...extra }); };
+async function flushEv(c) {
+  if (evBusy || !evq.length || !c) return;
+  evBusy = true;
+  const batch = evq.splice(0, 50);
+  try { await post({ op: "log", call_id: c.id, secret: c.secret, ev: JSON.stringify(batch), sent: String(Date.now()) }); } finally { evBusy = false; }
+}
+
 // ---------- engine ----------
 // W = Wonderful agent + frames, wlive = Wonderful agent with Gemini 4 Live voice, live = Gemini 4 Live
 // direct (engine L). The presenter picks it in the App; ?engine=w|wlive|live overrides for a test.
@@ -141,6 +152,7 @@ function caption(role, text) {
 function render(s) {
   if (!s) return;
   lastState = s;
+  if (s.seen?.key && s.seen.key !== lastKey) { lastKey = s.seen.key; ev("key", { key: lastKey }); }
   const card = s.card, slots = s.slots, booked = s.booked;
   const seen = lang === "en" && s.seen?.sees_en ? s.seen.sees_en : s.seen?.sees_th;
   $("seen").hidden = !seen;
@@ -188,7 +200,8 @@ function teardown() {
   video.srcObject = null;
   wakeLock?.release().catch(() => {});
   wakeLock = null;
-  if (call) post({ op: "end", call_id: call.id, secret: call.secret });
+  if (call) { flushEv(call); post({ op: "end", call_id: call.id, secret: call.secret }); }
+  evq = []; lastKey = "";
   call = null;
   $("watch").classList.remove("reading");
 }
@@ -323,6 +336,8 @@ async function start() {
       if (!reading) $("watch").classList.remove("reading");
     }
   }, GATE_MS));
+  timers.push(setInterval(() => flushEv(c), 2000));
+  ev("start", { engine: eng });
   timers.push(setInterval(async () => {
     if (!call || polling) return; // one poll at a time: an older reply never renders after a newer one (R13)
     polling = true;
@@ -342,7 +357,8 @@ async function start() {
         isMuted: () => muted,
         onCaption: caption,
         onLost: () => call === c && fail("net"),
-        onSpeech: () => { wantBurst = true; }, // F5: fresh read by the time the customer finishes
+        onSpeech: () => { wantBurst = true; ev("speech"); }, // F5: fresh read by the time the customer finishes
+        onEvent: ev,
       });
       if (stale()) return l.stop();
       live = l;
@@ -384,7 +400,7 @@ async function start() {
       if (m.role !== "user" && m.role !== "assistant") return;
       if (m.type === "thinking" || m.type === "action") return;
       const text = (typeof m.content === "string" ? m.content : m.content?.text || "").trim();
-      if (text && !/^\[[A-Z_]+\]/.test(text)) caption(m.role, text);
+      if (text && !/^\[[A-Z_]+\]/.test(text)) { caption(m.role, text); ev(m.role === "user" ? "heard" : "say"); }
     }, { onStatus: (s) => s === "closed" && call && finish() }));
     show("live");
   } catch (e) {

@@ -36,7 +36,7 @@ export async function startLive(opts) {
   const q = `call_id=${call.id}&secret=${call.secret}`;
   let ws = null, stopped = false, handle = "", micStream = null, micNode = null;
   let playAt = 0, sources = [], meText = "", agentText = "";
-  let talkAt = 0, talking = false, pending = "", sentKey = "", heardAt = 0, toolsBusy = 0, lastState = null;
+  let pendingKey = "", audioOn = false, talkAt = 0, talking = false, pending = "", sentKey = "", heardAt = 0, toolsBusy = 0, lastState = null;
 
   async function token() {
     const r = await script(`${fnBase}/live-token?${q}&t=${Date.now()}`, () => window.__fvLive);
@@ -85,12 +85,15 @@ export async function startLive(opts) {
   async function onMessage(ev) {
     const m = JSON.parse(typeof ev.data === "string" ? ev.data : await ev.data.text());
     if (m.sessionResumptionUpdate?.newHandle) handle = m.sessionResumptionUpdate.newHandle;
-    if (m.toolCall?.functionCalls?.length) tools(m.toolCall.functionCalls);
+    if (m.toolCall?.functionCalls?.length) { m.toolCall.functionCalls.forEach((fc) => opts.onEvent?.("tool", { name: fc.name })); tools(m.toolCall.functionCalls); }
     if (m.goAway) reconnect();
     const sc = m.serverContent;
     if (!sc) return;
     if (sc.interrupted) hush();
-    for (const p of sc.modelTurn?.parts ?? []) if (p.inlineData?.data) { talking = true; talkAt = Date.now(); play(p.inlineData.data); }
+    for (const p of sc.modelTurn?.parts ?? []) if (p.inlineData?.data) {
+      if (!audioOn) { audioOn = true; opts.onEvent?.("audio"); }
+      talking = true; talkAt = Date.now(); play(p.inlineData.data);
+    }
     if (sc.inputTranscription?.text) {
       if (!meText) opts.onSpeech?.();
       heardAt = Date.now();
@@ -98,7 +101,7 @@ export async function startLive(opts) {
       opts.onCaption("user", meText.trim());
     }
     if (sc.outputTranscription?.text) { agentText += sc.outputTranscription.text; opts.onCaption("assistant", agentText.trim()); }
-    if (sc.turnComplete || sc.interrupted) { meText = ""; agentText = ""; talking = false; flush(); }
+    if (sc.turnComplete || sc.interrupted) { meText = ""; agentText = ""; talking = false; audioOn = false; flush(); }
   }
 
   function open(tok, resume) {
@@ -127,6 +130,7 @@ export async function startLive(opts) {
     try {
       const resume = handle;
       await open(await token(), resume);
+      opts.onEvent?.("reconnect", { resumed: Boolean(resume) });
       try { old?.close(); } catch {}
       if (!resume) {
         // A new session without a resume handle knows nothing (R12): tell it, and resend the camera.
@@ -166,6 +170,7 @@ export async function startLive(opts) {
     if (talking && Date.now() - talkAt > 10000) talking = false;
     if (!pending || talking || toolsBusy || Date.now() - heardAt < HOLD_SPEECH_MS) return;
     send({ clientContent: { turns: [{ role: "user", parts: [{ text: pending }] }], turnComplete: true } });
+    opts.onEvent?.("note", { key: pendingKey });
     pending = "";
   }
 
@@ -181,6 +186,7 @@ export async function startLive(opts) {
       const s = state?.seen;
       if (!s?.quality || !s.key || s.key === sentKey) return;
       sentKey = s.key;
+      pendingKey = s.key;
       const card = state.card ? { title: state.card.title, text: state.card.text, done: Boolean(state.card.done) } : null;
       const { key, seq, ...note } = s;
       pending = `[CAMERA] ${JSON.stringify({ ...note, step_card: card })}`;
