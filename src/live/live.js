@@ -1,8 +1,10 @@
-// Engine L: the page talks to Gemini 4 Live directly (one WebSocket: mic audio up, ~1 camera frame a
-// second up, Thai voice down). The token comes from the public Function live-token (it locks the
+// Engine L: the page talks to Gemini 4 Live directly (one WebSocket: mic audio up, Thai voice down).
+// Eyes: the same background vision read as engine W (Sonnet via the frame bursts); each time the
+// reading changes the page sends a [CAMERA] note, so Live speaks up unasked. No video goes to Live:
+// its own reading of tiny router lights was wrong in the 12 Dec phone test. The token comes from the public Function live-token (it locks the
 // prompt, tools and voice; the key never reaches the browser). Tool calls go to the public Function
 // guest-tool, which runs the same code as engine W, and the result goes back to Gemini.
-const FRAME_MS = 1000, SAVE_EVERY = 3;
+const BAD_HOLD_MS = 3000; // a bad picture (hand in the way) must last this long before a note
 
 const b64 = (bytes) => {
   let s = "";
@@ -26,14 +28,15 @@ function script(url, get, ms = 12000) {
 
 /**
  * Starts a Live session for this call. Resolves after Gemini accepted the setup.
- * opts: fnBase, call {id, secret}, grab() -> {jpeg} | null, saveFrame(f), ctx {mic, play} (made in the tap),
+ * opts: fnBase, call {id, secret}, ctx {mic, play} (made in the tap),
  * isMuted(), onCaption(role, text), onLost(), onError(kind)
  */
 export async function startLive(opts) {
   const { fnBase, call, ctx } = opts;
   const q = `call_id=${call.id}&secret=${call.secret}`;
-  let ws = null, stopped = false, handle = "", micStream = null, micNode = null, frameTimer = 0, frames = 0;
+  let ws = null, stopped = false, handle = "", micStream = null, micNode = null;
   let playAt = 0, sources = [], meText = "", agentText = "";
+  let talking = false, pending = "", sentKey = "", badSince = 0;
 
   async function token() {
     const r = await script(`${fnBase}/live-token?${q}&t=${Date.now()}`, () => window.__fvLive);
@@ -82,10 +85,10 @@ export async function startLive(opts) {
     const sc = m.serverContent;
     if (!sc) return;
     if (sc.interrupted) hush();
-    for (const p of sc.modelTurn?.parts ?? []) if (p.inlineData?.data) play(p.inlineData.data);
+    for (const p of sc.modelTurn?.parts ?? []) if (p.inlineData?.data) { talking = true; play(p.inlineData.data); }
     if (sc.inputTranscription?.text) { meText += sc.inputTranscription.text; opts.onCaption("user", meText.trim()); }
     if (sc.outputTranscription?.text) { agentText += sc.outputTranscription.text; opts.onCaption("assistant", agentText.trim()); }
-    if (sc.turnComplete || sc.interrupted) { meText = ""; agentText = ""; }
+    if (sc.turnComplete || sc.interrupted) { meText = ""; agentText = ""; talking = false; flush(); }
   }
 
   function open(tok, resume) {
@@ -134,21 +137,38 @@ export async function startLive(opts) {
   };
   ctx.mic.createMediaStreamSource(micStream).connect(micNode);
 
-  // 3. Camera up, about one frame a second; every third also goes to the case (technician photo).
-  frameTimer = setInterval(() => {
-    const f = opts.grab();
-    if (!f) return;
-    send({ realtimeInput: { video: { data: f.jpeg, mimeType: "image/jpeg" } } });
-    if (frames++ % SAVE_EVERY === 0) opts.saveFrame(f);
-  }, FRAME_MS);
-
-  // 4. Live speaks only when spoken to: open with the call-start instruction.
+  // 3. Live speaks only when spoken to: open with the call-start instruction.
   send({ clientContent: { turns: [{ role: "user", parts: [{ text: "(ลูกค้าเพิ่งเปิดวิดีโอคอล เริ่มตามขั้นตอนที่ 1)" }] }], turnComplete: true } });
 
+  // Camera notes: one per change of what matters. During start-up only its start and end count (LOS
+  // blinks, so the raw reading flips every few seconds). A note waits until Live finishes speaking.
+  function flush() {
+    if (!pending || talking) return;
+    send({ clientContent: { turns: [{ role: "user", parts: [{ text: pending }] }], turnComplete: true } });
+    pending = "";
+  }
+
   return {
+    /** Called with each guest-state poll; sends a [CAMERA] note when the reading changed. */
+    camera(state) {
+      const s = state?.seen;
+      if (!s?.quality) return;
+      const bad = s.quality !== "ok";
+      const key = bad ? `q:${s.quality}` : s.starting_up ? "starting_up" : JSON.stringify([s.diagnosis, s.lights]);
+      if (key === sentKey) { badSince = 0; return; }
+      if (bad) {
+        badSince ||= Date.now();
+        if (Date.now() - badSince < BAD_HOLD_MS) return;
+      }
+      badSince = 0;
+      sentKey = key;
+      const card = state.card ? { title: state.card.title, text: state.card.text, done: Boolean(state.card.done) } : null;
+      const { frame_ts, ...note } = s;
+      pending = `[CAMERA] ${JSON.stringify({ ...note, step_card: card })}`;
+      flush();
+    },
     stop() {
       stopped = true;
-      clearInterval(frameTimer);
       hush();
       try { ws?.close(); } catch {}
       micNode?.disconnect();

@@ -269,7 +269,7 @@ async function start() {
   const send = (f, last) =>
     post({ op: "frame", call_id: c.id, secret: c.secret, seq: String(f.seq), diff: String(f.diff), jpeg: f.jpeg, ...(last ? { last: "1" } : {}) });
   timers.push(setInterval(async () => {
-    if (busy || !call || eng === "live") return; // engine L streams frames itself
+    if (busy || !call) return;
     const first = grab();
     if (!first) return;
     busy = true;
@@ -299,7 +299,7 @@ async function start() {
   timers.push(setInterval(async () => {
     if (!call) return;
     const s = await readState(c.id, c.secret);
-    if (call === c) render(s);
+    if (call === c) { render(s); live?.camera(s); }
   }, 1200));
 
   if (eng === "live") {
@@ -307,8 +307,6 @@ async function start() {
       const lc = liveCtx;
       const l = await startLive({
         fnBase: config.fn_base, call: c, ctx: lc,
-        grab: () => grab(true),
-        saveFrame: (f) => post({ op: "frame", call_id: c.id, secret: c.secret, seq: String(f.seq), diff: String(f.diff), jpeg: f.jpeg }),
         isMuted: () => muted,
         onCaption: caption,
         onLost: () => call === c && fail("net"),
