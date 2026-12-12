@@ -36,7 +36,7 @@ export async function startLive(opts) {
   const q = `call_id=${call.id}&secret=${call.secret}`;
   let ws = null, stopped = false, handle = "", micStream = null, micNode = null;
   let playAt = 0, sources = [], meText = "", agentText = "";
-  let talking = false, pending = "", sentKey = "", heardAt = 0, toolsBusy = 0, lastState = null;
+  let talkAt = 0, talking = false, pending = "", sentKey = "", heardAt = 0, toolsBusy = 0, lastState = null;
 
   async function token() {
     const r = await script(`${fnBase}/live-token?${q}&t=${Date.now()}`, () => window.__fvLive);
@@ -77,6 +77,7 @@ export async function startLive(opts) {
       return { id: fc.id, name: fc.name, response: out ?? { error: "no_reply" } };
     }));
     send({ toolResponse: { functionResponses: res } });
+    talking = true; talkAt = Date.now(); // Live answers the tool result next: hold camera notes until that turn completes (F8)
   }
 
   const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
@@ -89,7 +90,7 @@ export async function startLive(opts) {
     const sc = m.serverContent;
     if (!sc) return;
     if (sc.interrupted) hush();
-    for (const p of sc.modelTurn?.parts ?? []) if (p.inlineData?.data) { talking = true; play(p.inlineData.data); }
+    for (const p of sc.modelTurn?.parts ?? []) if (p.inlineData?.data) { talking = true; talkAt = Date.now(); play(p.inlineData.data); }
     if (sc.inputTranscription?.text) {
       if (!meText) opts.onSpeech?.();
       heardAt = Date.now();
@@ -130,7 +131,7 @@ export async function startLive(opts) {
       if (!resume) {
         // A new session without a resume handle knows nothing (R12): tell it, and resend the camera.
         send({ clientContent: { turns: [{ role: "user", parts: [{ text: "(สายเชื่อมต่อใหม่ ไม่ต้องทักทายซ้ำ ทำต่อจากเดิม)" }] }], turnComplete: true } });
-        talking = true; // its reply comes first; the camera note follows on turnComplete
+        talking = true; talkAt = Date.now(); // its reply comes first; the camera note follows on turnComplete
         sentKey = "";
         if (lastState) api.camera(lastState);
       }
@@ -156,10 +157,13 @@ export async function startLive(opts) {
 
   // 3. Live speaks only when spoken to: open with the call-start instruction.
   send({ clientContent: { turns: [{ role: "user", parts: [{ text: "(ลูกค้าเพิ่งเปิดวิดีโอคอล เริ่มตามขั้นตอนที่ 1)" }] }], turnComplete: true } });
+  talking = true; talkAt = Date.now(); // the greeting comes first; camera notes wait for its turnComplete
 
   // Camera notes: one per change of what matters. During start-up only its start and end count (LOS
   // blinks, so the raw reading flips every few seconds). A note waits until Live finishes speaking.
   function flush() {
+    // A turn that never completes (no reply after a tool result) must not hold notes forever.
+    if (talking && Date.now() - talkAt > 10000) talking = false;
     if (!pending || talking || toolsBusy || Date.now() - heardAt < HOLD_SPEECH_MS) return;
     send({ clientContent: { turns: [{ role: "user", parts: [{ text: pending }] }], turnComplete: true } });
     pending = "";
@@ -172,6 +176,7 @@ export async function startLive(opts) {
      * The key (F6) is quality + diagnosis + start-up; the server already holds a bad picture for
      * 2.5 s and a quick flip back for 6 s. */
     camera(state) {
+      if (!state) return;
       lastState = state;
       const s = state?.seen;
       if (!s?.quality || !s.key || s.key === sentKey) return;

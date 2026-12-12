@@ -306,7 +306,8 @@ async function start() {
         await new Promise((r) => setTimeout(r, BURST_GAP_MS));
         const f = grab(true);
         if (!f) break;
-        const last = i === BURST - 1 && !reading;
+        // Always ask for the read: the server skips it if one is running and that read re-reads newer frames (F2).
+        const last = i === BURST - 1;
         if (!last) await send(f, false);
         else {
           // The reply comes after the read (~2 s): do not hold the next burst for it.
@@ -327,7 +328,7 @@ async function start() {
     polling = true;
     try {
       const s = await readState(c.id, c.secret);
-      if (call === c) { render(s); live?.camera(s); }
+      if (call === c && s) { render(s); live?.camera(s); }
     } finally {
       polling = false;
     }
