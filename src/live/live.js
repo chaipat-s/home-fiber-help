@@ -4,7 +4,7 @@
 // its own reading of tiny router lights was wrong in the 12 Dec phone test. The token comes from the public Function live-token (it locks the
 // prompt, tools and voice; the key never reaches the browser). Tool calls go to the public Function
 // guest-tool, which runs the same code as engine W, and the result goes back to Gemini.
-const BAD_HOLD_MS = 3000; // a bad picture (hand in the way) must last this long before a note
+const HOLD_SPEECH_MS = 1500; // no note while the customer is talking (last transcript chunk this recent, F8)
 
 const b64 = (bytes) => {
   let s = "";
@@ -29,14 +29,14 @@ function script(url, get, ms = 12000) {
 /**
  * Starts a Live session for this call. Resolves after Gemini accepted the setup.
  * opts: fnBase, call {id, secret}, ctx {mic, play} (made in the tap),
- * isMuted(), onCaption(role, text), onLost(), onError(kind)
+ * isMuted(), onCaption(role, text), onLost(), onSpeech() (the customer started talking)
  */
 export async function startLive(opts) {
   const { fnBase, call, ctx } = opts;
   const q = `call_id=${call.id}&secret=${call.secret}`;
   let ws = null, stopped = false, handle = "", micStream = null, micNode = null;
   let playAt = 0, sources = [], meText = "", agentText = "";
-  let talking = false, pending = "", sentKey = "", badSince = 0;
+  let talking = false, pending = "", sentKey = "", heardAt = 0, toolsBusy = 0, lastState = null;
 
   async function token() {
     const r = await script(`${fnBase}/live-token?${q}&t=${Date.now()}`, () => window.__fvLive);
@@ -66,6 +66,10 @@ export async function startLive(opts) {
   }
 
   async function tools(calls) {
+    toolsBusy++;
+    try { await runTools(calls); } finally { toolsBusy--; flush(); }
+  }
+  async function runTools(calls) {
     const res = await Promise.all(calls.map(async (fc) => {
       const id = String(fc.id || Math.random().toString(36).slice(2)).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 60);
       const args = encodeURIComponent(JSON.stringify(fc.args || {}));
@@ -86,7 +90,12 @@ export async function startLive(opts) {
     if (!sc) return;
     if (sc.interrupted) hush();
     for (const p of sc.modelTurn?.parts ?? []) if (p.inlineData?.data) { talking = true; play(p.inlineData.data); }
-    if (sc.inputTranscription?.text) { meText += sc.inputTranscription.text; opts.onCaption("user", meText.trim()); }
+    if (sc.inputTranscription?.text) {
+      if (!meText) opts.onSpeech?.();
+      heardAt = Date.now();
+      meText += sc.inputTranscription.text;
+      opts.onCaption("user", meText.trim());
+    }
     if (sc.outputTranscription?.text) { agentText += sc.outputTranscription.text; opts.onCaption("assistant", agentText.trim()); }
     if (sc.turnComplete || sc.interrupted) { meText = ""; agentText = ""; talking = false; flush(); }
   }
@@ -115,8 +124,16 @@ export async function startLive(opts) {
     reconnecting = true;
     const old = ws;
     try {
-      await open(await token(), handle);
+      const resume = handle;
+      await open(await token(), resume);
       try { old?.close(); } catch {}
+      if (!resume) {
+        // A new session without a resume handle knows nothing (R12): tell it, and resend the camera.
+        send({ clientContent: { turns: [{ role: "user", parts: [{ text: "(สายเชื่อมต่อใหม่ ไม่ต้องทักทายซ้ำ ทำต่อจากเดิม)" }] }], turnComplete: true } });
+        talking = true; // its reply comes first; the camera note follows on turnComplete
+        sentKey = "";
+        if (lastState) api.camera(lastState);
+      }
     } catch {
       if (!stopped) opts.onLost();
     } finally {
@@ -143,36 +160,35 @@ export async function startLive(opts) {
   // Camera notes: one per change of what matters. During start-up only its start and end count (LOS
   // blinks, so the raw reading flips every few seconds). A note waits until Live finishes speaking.
   function flush() {
-    if (!pending || talking) return;
+    if (!pending || talking || toolsBusy || Date.now() - heardAt < HOLD_SPEECH_MS) return;
     send({ clientContent: { turns: [{ role: "user", parts: [{ text: pending }] }], turnComplete: true } });
     pending = "";
   }
 
-  return {
-    /** Called with each guest-state poll; sends a [CAMERA] note when the reading changed. */
+  const holdTimer = setInterval(flush, 300); // a held note goes out once the hold ends
+
+  const api = {
+    /** Called with each guest-state poll; sends a [CAMERA] note when the server's change key moves.
+     * The key (F6) is quality + diagnosis + start-up; the server already holds a bad picture for
+     * 2.5 s and a quick flip back for 6 s. */
     camera(state) {
+      lastState = state;
       const s = state?.seen;
-      if (!s?.quality) return;
-      const bad = s.quality !== "ok";
-      const key = bad ? `q:${s.quality}` : s.starting_up ? "starting_up" : JSON.stringify([s.diagnosis, s.lights]);
-      if (key === sentKey) { badSince = 0; return; }
-      if (bad) {
-        badSince ||= Date.now();
-        if (Date.now() - badSince < BAD_HOLD_MS) return;
-      }
-      badSince = 0;
-      sentKey = key;
+      if (!s?.quality || !s.key || s.key === sentKey) return;
+      sentKey = s.key;
       const card = state.card ? { title: state.card.title, text: state.card.text, done: Boolean(state.card.done) } : null;
-      const { frame_ts, ...note } = s;
+      const { key, seq, ...note } = s;
       pending = `[CAMERA] ${JSON.stringify({ ...note, step_card: card })}`;
       flush();
     },
     stop() {
       stopped = true;
+      clearInterval(holdTimer);
       hush();
       try { ws?.close(); } catch {}
       micNode?.disconnect();
       micStream?.getTracks().forEach((tr) => tr.stop());
     },
   };
+  return api;
 }

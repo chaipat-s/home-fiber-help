@@ -39,19 +39,34 @@ function readState(callId, secret) {
   });
 }
 
-// Frame gate: send a burst when the picture changed (one cell is enough: a single LED), or every 4 s.
+// Frame gate: send a burst when the picture changed inside the framing band (around the on-screen
+// guide, where the router lights are: one cell is enough, a single LED), or every 2 s (F1).
 // A burst is 3 frames 300 ms apart, so a blinking light shows; its last frame asks the server to read
 // the lights in the background, so the agent's look answers at once.
-const GW = 32, GH = 18, CELL = 28, MEAN = 2.5, KEEPALIVE_MS = 4000, MAX_SIDE = 960, QUALITY = 0.72;
-const BURST = 3, BURST_GAP_MS = 300;
+const GW = 48, GH = 34, CELL = 32, MEAN = 2.5, KEEPALIVE_MS = 2000, MAX_SIDE = 960, QUALITY = 0.72;
+const BURST = 3, BURST_GAP_MS = 300, GATE_MS = 300;
 const big = document.createElement("canvas");
 const small = Object.assign(document.createElement("canvas"), { width: GW, height: GH });
-let lastGrid = null, lastAt = 0, seq = 0;
+let lastGrid = null, lastAt = 0, seq = 0, wantBurst = false;
+
+/** The framing band in video pixels: the guide box (as drawn, or its CSS default) plus a margin,
+ * mapped through object-fit: cover. */
+function band(w, h) {
+  const vw = innerWidth, vh = innerHeight;
+  const r = $("guide").getBoundingClientRect();
+  const bw = r.width || Math.min(vw * 0.72, 300), bh = r.height || bw / 1.4;
+  const bx = r.width ? r.left : (vw - bw) / 2, by = r.width ? r.top : vh * 0.16;
+  const m = 0.25, sc = Math.max(vw / w, vh / h), ox = (vw - w * sc) / 2, oy = (vh - h * sc) / 2;
+  const x0 = Math.max(0, (bx - bw * m - ox) / sc), y0 = Math.max(0, (by - bh * m - oy) / sc);
+  const x1 = Math.min(w, (bx + bw * (1 + m) - ox) / sc), y1 = Math.min(h, (by + bh * (1 + m) - oy) / sc);
+  return x1 - x0 > 16 && y1 - y0 > 16 ? [x0, y0, x1 - x0, y1 - y0] : [0, 0, w, h];
+}
+
 function grab(force = false) {
   const w = video.videoWidth, h = video.videoHeight;
   if (!w || !h) return null;
   const g = small.getContext("2d", { willReadFrequently: true });
-  g.drawImage(video, 0, 0, GW, GH);
+  g.drawImage(video, ...band(w, h), 0, 0, GW, GH);
   const grid = g.getImageData(0, 0, GW, GH).data;
   let changed = true, diff = 255;
   if (lastGrid) {
@@ -81,7 +96,7 @@ function grab(force = false) {
 
 let client = null, session = null, voice = null, stream = null, wakeLock = null;
 let call = null; // { id, secret }
-let timers = [], stops = [], muted = false, endingTimer = 0, lastBooked = null, lastState = null;
+let timers = [], stops = [], muted = false, endingTimer = 0, lastBooked = null, lastState = null, polling = false;
 let gen = 0; // bumps on cancel/teardown so a stale start() stops at its next await
 
 // ---------- engine ----------
@@ -262,6 +277,16 @@ async function start() {
   const c = call;
   await post({ op: "start", call_id: c.id, secret: c.secret, engine: eng });
   if (stale()) return;
+  // The start post is no-cors (its reply is unreadable): confirm the call exists, else the agent
+  // would run blind (R10).
+  let confirmed = false;
+  for (let i = 0; i < 3 && !confirmed; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 1000));
+    const st = await readState(c.id, c.secret);
+    if (stale()) return;
+    confirmed = st?.status === "live";
+  }
+  if (!confirmed) return fail("net");
   lastGrid = null;
   seq = 0;
   // Frames from now on, so the agent can look from its first turn.
@@ -270,7 +295,8 @@ async function start() {
     post({ op: "frame", call_id: c.id, secret: c.secret, seq: String(f.seq), diff: String(f.diff), jpeg: f.jpeg, ...(last ? { last: "1" } : {}) });
   timers.push(setInterval(async () => {
     if (busy || !call) return;
-    const first = grab();
+    const first = grab(wantBurst);
+    wantBurst = false;
     if (!first) return;
     busy = true;
     $("watch").classList.add("reading");
@@ -295,11 +321,16 @@ async function start() {
       busy = false;
       if (!reading) $("watch").classList.remove("reading");
     }
-  }, 1000));
+  }, GATE_MS));
   timers.push(setInterval(async () => {
-    if (!call) return;
-    const s = await readState(c.id, c.secret);
-    if (call === c) { render(s); live?.camera(s); }
+    if (!call || polling) return; // one poll at a time: an older reply never renders after a newer one (R13)
+    polling = true;
+    try {
+      const s = await readState(c.id, c.secret);
+      if (call === c) { render(s); live?.camera(s); }
+    } finally {
+      polling = false;
+    }
   }, 1200));
 
   if (eng === "live") {
@@ -310,6 +341,7 @@ async function start() {
         isMuted: () => muted,
         onCaption: caption,
         onLost: () => call === c && fail("net"),
+        onSpeech: () => { wantBurst = true; }, // F5: fresh read by the time the customer finishes
       });
       if (stale()) return l.stop();
       live = l;
@@ -375,9 +407,26 @@ document.addEventListener("click", (e) => {
     $("muteIcon").setAttribute("href", muted ? "#i-micoff" : "#i-mic");
   }
 });
-document.addEventListener("visibilitychange", () => {
+document.addEventListener("visibilitychange", async () => {
   const st = app.dataset.state;
   if (document.visibilityState === "hidden" && (st === "connecting" || st === "perm") && call) fail("hidden");
+  if (document.visibilityState !== "visible" || st !== "live" || !call) return;
+  // Back from another tab or the lock screen (iOS): screen lock, audio and camera may be gone (R11).
+  const c = call;
+  if (!wakeLock || wakeLock.released) wakeLock = (await navigator.wakeLock?.request("screen").catch(() => null)) ?? null;
+  liveCtx?.play.resume().catch(() => {});
+  if (stream?.getVideoTracks().some((tr) => tr.readyState === "live")) return;
+  const cam = await navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+  }).catch(() => null);
+  if (!cam) return;
+  if (call !== c) return cam.getTracks().forEach((tr) => tr.stop());
+  stream?.getTracks().forEach((tr) => tr.stop());
+  stream = cam;
+  video.srcObject = cam;
+  video.play().catch(() => {});
+  lastGrid = null;
 });
 setLang(lang);
 show("idle");
