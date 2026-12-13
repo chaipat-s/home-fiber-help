@@ -118,7 +118,8 @@ export async function startLive(opts) {
         }
       };
       s.onerror = () => { if (!ready) { clearTimeout(timer); bad(new Error("ws")); } };
-      s.onclose = () => { if (ready && ws === s && !stopped) reconnect(); };
+      // Closed before setup (e.g. a resume handle the server no longer knows): fail now, not after 12 s.
+      s.onclose = () => { if (!ready) { clearTimeout(timer); bad(new Error("closed")); } else if (ws === s && !stopped) reconnect(); };
     });
   }
 
@@ -128,13 +129,21 @@ export async function startLive(opts) {
     reconnecting = true;
     const old = ws;
     try {
-      const resume = handle;
-      await open(await token(), resume);
-      opts.onEvent?.("reconnect", { resumed: Boolean(resume) });
+      // Resume with the handle; if the server no longer knows it (seen 13 Dec: the socket closed by
+      // itself at 8.5 min and the handle was "not found or expired"), start a fresh session (L5).
+      let resumed = false;
+      if (handle) {
+        try { await open(await token(), handle); resumed = true; } catch { handle = ""; }
+      }
+      if (!resumed) await open(await token(), "");
+      opts.onEvent?.("reconnect", { resumed });
       try { old?.close(); } catch {}
-      if (!resume) {
-        // A new session without a resume handle knows nothing (R12): tell it, and resend the camera.
-        send({ clientContent: { turns: [{ role: "user", parts: [{ text: "(สายเชื่อมต่อใหม่ ไม่ต้องทักทายซ้ำ ทำต่อจากเดิม)" }] }], turnComplete: true } });
+      if (!resumed) {
+        // A new session knows nothing (R12): tell it what is on screen, and resend the camera note.
+        const st = lastState || {};
+        const screen = st.booked ? { booked: { label: st.booked.label, tech_name: st.booked.tech_name } }
+          : st.slots?.length ? { slots: st.slots.map((x) => ({ id: x.id, label: x.label })) } : {};
+        send({ clientContent: { turns: [{ role: "user", parts: [{ text: `(สายเชื่อมต่อใหม่ ไม่ต้องทักทายซ้ำ ทำต่อจากเดิม) [SCREEN] ${JSON.stringify(screen)}` }] }], turnComplete: true } });
         talking = true; talkAt = Date.now(); // its reply comes first; the camera note follows on turnComplete
         sentKey = "";
         if (lastState) api.camera(lastState);
