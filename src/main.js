@@ -182,7 +182,11 @@ function render(s) {
     $("cardText").textContent = pickEn(card, "text", "text_en");
   }
   // The agent ended the call (end_call): hang up after its goodbye.
-  if (s.ended && !endingTimer) endingTimer = setTimeout(() => finish(s.ended.summary), 4500);
+  // Engine L: wait until Fah's goodbye has played out (13 Dec: it was cut off), else 4.5 s.
+  if (s.ended && !endingTimer) {
+    if (live) { endingTimer = -1; const c = call; live.whenQuiet().then(() => { if (call === c) finish(s.ended.summary); }); }
+    else endingTimer = setTimeout(() => finish(s.ended.summary), 4500);
+  }
 }
 
 function teardown() {

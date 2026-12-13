@@ -36,6 +36,7 @@ function script(url, get, ms = 12000) {
 export async function startLive(opts) {
   const { fnBase, call, ctx } = opts;
   const q = `call_id=${call.id}&secret=${call.secret}`;
+  let turns = 0; // Fah's completed turns (whenQuiet)
   let ws = null, stopped = false, handle = "", micStream = null, micNode = null;
   let playAt = 0, sources = [], meText = "", agentText = "";
   let pendingKey = "", audioOn = false, talkAt = 0, talking = false, pending = "", sentKey = "", heardAt = 0, toolsBusy = 0, lastState = null;
@@ -109,6 +110,7 @@ export async function startLive(opts) {
       // Test log (rehearsal review): what each side said in this turn.
       if (meText.trim()) opts.onEvent?.("cust", { text: meText.trim() });
       if (clean(agentText)) opts.onEvent?.("fah", { text: clean(agentText), cut: Boolean(sc.interrupted), tags: /<[^>]*>/.test(agentText) });
+      if (agentText) turns++;
       meText = ""; agentText = ""; talking = false; audioOn = false; flush(); }
   }
 
@@ -209,6 +211,19 @@ export async function startLive(opts) {
       const { key, seq, ...note } = s;
       pending = `[CAMERA] ${JSON.stringify({ ...note, step_card: card })}`;
       flush();
+    },
+    /** Resolves once Fah has finished her turn and its audio has played out (or after `max` ms). */
+    whenQuiet(max = 12000) {
+      const t0 = Date.now(), n = turns;
+      return new Promise((done) => {
+        const tick = () => {
+          const playing = ctx.play.currentTime < playAt;
+          // Her goodbye often comes after end_call: wait for that turn, or 5 s of silence if it came first.
+          if ((!talking && !playing && (turns > n || Date.now() - t0 > 5000)) || Date.now() - t0 > max) return done();
+          setTimeout(tick, 200);
+        };
+        tick();
+      });
     },
     stop() {
       stopped = true;
