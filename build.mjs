@@ -6,7 +6,7 @@ const out = "docs";
 const v = Date.now().toString(36);
 rmSync(out, { recursive: true, force: true });
 mkdirSync(`${out}/worklets`, { recursive: true });
-await build({ entryPoints: ["src/main.js"], bundle: true, format: "esm", target: "es2020", minify: true, outfile: `${out}/app.js`, loader: { ".json": "json" } });
+await build({ entryPoints: ["src/main.js"], bundle: true, format: "esm", target: "es2020", minify: true, outfile: `${out}/app.js`, loader: { ".json": "json" }, define: { __BUILD__: JSON.stringify(v) } });
 // The SDK loads its audio worklets next to the bundle (new URL("./worklets/…", import.meta.url)).
 for (const f of ["microphone.js", "playback.js"]) cpSync(`node_modules/@wonderful/web/voice/worklets/${f}`, `${out}/worklets/${f}`);
 // Engine L mic worklet (16 kHz PCM16 for Gemini Live).

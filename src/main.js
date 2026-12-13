@@ -338,7 +338,7 @@ async function start() {
     }, BURST_GAP_MS);
   }, GATE_MS));
   timers.push(setInterval(() => flushEv(c), 2000));
-  ev("start", { engine: eng });
+  ev("start", { engine: eng, v: __BUILD__ }); // page build: call-log shows a stale cached page
   // One poll at a time: an older reply never renders after a newer one (R13). A poll asked for while
   // one runs goes right after it.
   let again = false;
