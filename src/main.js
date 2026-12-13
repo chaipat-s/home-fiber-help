@@ -120,8 +120,9 @@ async function flushEv(c) {
 // direct (engine L). The presenter picks it in the App; ?engine=w|wlive|live overrides for a test.
 const ENGINE_ALIAS = { w: "wonderful", wonderful: "wonderful", wl: "wlive", wlive: "wlive", l: "live", live: "live" };
 const urlEngine = ENGINE_ALIAS[new URLSearchParams(location.search).get("engine") || ""] || "";
-let engine = urlEngine || "wonderful";
-if (!urlEngine) readState("", "").then((st) => { if (ENGINE_ALIAS[st?.engine]) engine = ENGINE_ALIAS[st.engine]; });
+// The server picks the engine from the presenter's setting at call start; the page uses the engine
+// the server confirms (13 Dec: a slow engine lookup on 4G fell back to W). Default L.
+let engine = urlEngine || "live";
 let live = null, liveCtx = null;
 
 // ---------- language ----------
@@ -255,9 +256,10 @@ function cancel() {
 
 async function start() {
   const my = ++gen;
-  const eng = engine;
-  // iOS only lets audio start inside the tap: make engine L's audio contexts now, before any await.
-  if (eng === "live") {
+  let eng = engine;
+  // iOS only lets audio start inside the tap: make engine L's audio context now, before any await
+  // (closed below if the server picks another engine).
+  {
     const ac = new AudioContext();
     ac.resume().catch(() => {});
     liveCtx = { mic: ac, play: ac };
@@ -293,7 +295,7 @@ async function start() {
 
   call = { id: crypto.randomUUID(), secret: rnd(16) };
   const c = call;
-  await post({ op: "start", call_id: c.id, secret: c.secret, engine: eng });
+  await post({ op: "start", call_id: c.id, secret: c.secret, ...(urlEngine ? { engine: urlEngine } : {}) });
   if (stale()) return;
   // The start post is no-cors (its reply is unreadable): confirm the call exists, else the agent
   // would run blind (R10).
@@ -303,8 +305,10 @@ async function start() {
     const st = await readState(c.id, c.secret);
     if (stale()) return;
     confirmed = st?.status === "live";
+    if (confirmed && ENGINE_ALIAS[st.engine]) eng = engine = ENGINE_ALIAS[st.engine];
   }
   if (!confirmed) return fail("net");
+  if (eng !== "live") { liveCtx?.mic.close().catch(() => {}); liveCtx = null; }
   lastGrid = null;
   seq = 0;
   // Frames from now on, so the agent can look from its first turn.
