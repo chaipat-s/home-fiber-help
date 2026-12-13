@@ -39,29 +39,25 @@ function readState(callId, secret) {
   });
 }
 
-// Frame gate: send a burst when the picture changed inside the framing band (around the on-screen
-// guide, where the router lights are: one cell is enough, a single LED), or every 2 s (F1).
+// Frame gate: send a burst when the picture changed inside the camera window (U1: what the customer
+// sees is what the AI reads; one cell is enough, a single LED), or every 2 s (F1).
 // A burst is 2 frames 300 ms apart, so a blinking light shows (L2); its last frame asks the server to
 // read the lights in the background. Frames are cropped to the band (L1) and sent without waiting
 // for the upload, so the read starts ~0.3 s + one upload after the change.
-const GW = 48, GH = 34, CELL = 32, MEAN = 2.5, KEEPALIVE_MS = 2000, MAX_SIDE = 960, QUALITY = 0.72;
+const GW = 48, GH = 36, CELL = 32, MEAN = 2.5, KEEPALIVE_MS = 2000, MAX_SIDE = 960, QUALITY = 0.72;
 const BURST_GAP_MS = 300, GATE_MS = 300, MAX_UPLOADS = 2;
 const big = document.createElement("canvas");
 const small = Object.assign(document.createElement("canvas"), { width: GW, height: GH });
 let lastGrid = null, lastAt = 0, seq = 0, wantBurst = false;
 
-/** The framing band in video pixels: the full video width, from 0.4 guide heights above the guide
- * box (as drawn, or its CSS default) to 0.75 below it (the lights sit at the router's front edge,
- * often under the guide), mapped through object-fit: cover. Used for the gate and the sent crop.
- * Mirrored in scripts/crop.py for the benches. */
+/** The camera window in video pixels: the part of the video the 4:3 window shows (object-fit:
+ * cover, centred). Used for the gate and the sent crop. Mirrored in scripts/crop.py for the benches. */
 function band(w, h) {
-  const vw = innerWidth, vh = innerHeight;
-  const r = $("guide").getBoundingClientRect();
-  const bw = r.width || Math.min(vw * 0.72, 300), bh = r.height || bw / 1.4;
-  const by = r.width ? r.top : vh * 0.16;
-  const sc = Math.max(vw / w, vh / h), oy = (vh - h * sc) / 2;
-  const y0 = Math.max(0, (by - bh * 0.4 - oy) / sc), y1 = Math.min(h, (by + bh * 1.75 - oy) / sc);
-  return y1 - y0 > 16 ? [0, Math.round(y0), w, Math.round(y1 - y0)] : [0, 0, w, h];
+  const r = $("cam").getBoundingClientRect();
+  if (!r.width || !r.height) return [0, 0, w, h];
+  const sc = Math.max(r.width / w, r.height / h);
+  const cw = Math.min(w, r.width / sc), ch = Math.min(h, r.height / sc);
+  return [Math.round((w - cw) / 2), Math.round((h - ch) / 2), Math.round(cw), Math.round(ch)];
 }
 
 function grab(force = false) {
@@ -102,6 +98,7 @@ function grab(force = false) {
 let client = null, session = null, voice = null, stream = null, wakeLock = null;
 let call = null; // { id, secret }
 let timers = [], stops = [], muted = false, endingTimer = 0, lastBooked = null, lastState = null, polling = false;
+let pollNow = null; // this call's state poll (set in start)
 let gen = 0; // bumps on cancel/teardown so a stale start() stops at its next await
 
 // Test timeline (scripts/call-log.py): what the page saw and when Fah spoke, sent every 2 s in one
@@ -141,6 +138,7 @@ function setLang(l) {
   $("mute").setAttribute("aria-label", muted ? t().unmute : t().mute);
   if (failKind) showError(failKind);
   if (app.dataset.state === "ended") renderEnded(lastEndSummary);
+  if (!lastState) strip(null);
   if (lastState) render(lastState);
   try { localStorage.setItem("fh-lang", l); } catch {}
 }
@@ -149,44 +147,162 @@ function show(state) {
   app.dataset.state = state;
 }
 
+// Fah's last line goes in the card (U2: no customer caption on screen; the test log keeps both).
+let sayText = "";
 function caption(role, text) {
-  const el = role === "user" ? $("capMe") : $("capAgent");
-  el.replaceChildren(Object.assign(document.createElement("small"), { textContent: role === "user" ? t().you : t().agent }), document.createTextNode(text));
-  el.hidden = false;
+  if (role === "user") return;
+  sayText = text;
+  $("say").textContent = text;
+  $("sayRow").hidden = false;
+  $("card").hidden = false;
 }
 
+// ---------- light strip (U3) ----------
+// Lights in the router's real order (docs: vision.ts SYSTEM, from the 3BB manual and the AIS sheet).
+// Wi-Fi is one dot: the reading has one value for 2.4G and 5G.
+const L = (k, n) => [k, n];
+const LANS = (o) => o.map((i) => L(`lan.${i}`, `LAN${i}`));
+const ORDER = {
+  T620A: [L("power", "PWR"), L("pon", "PON"), L("los", "LOS"), L("wan", "WAN"), ...LANS([4, 3, 2, 1]), L("wlan", "Wi-Fi"), L("wps", "WPS")],
+  GN542VF: [L("power", "PWR"), L("pon", "PON"), L("los", "LOS"), L("wan", "WAN"), ...LANS([1, 2, 3, 4]), L("wlan", "Wi-Fi"), L("wps", "WPS")],
+  HG8145X6N: [L("power", "POWER"), L("pon", "PON"), L("los", "LOS"), ...LANS([1, 2, 3, 4]), L("wlan", "WLAN"), L("wps", "WPS")],
+};
+const DEVICE = { T620A: "T3 T620A", GN542VF: "Skyworth GN542VF", HG8145X6N: "Huawei HG8145X6N" };
+const LED = { on: "on", off: "off", blinking: "blink", red: "red", red_blinking: "redb" };
+const devOf = (d) => Object.keys(ORDER).find((k) => String(d || "").toUpperCase().includes(k)) || "";
+let stripSeq = null;
+function strip(seen) {
+  const lights = seen?.ok_lights, dev = devOf(seen?.ok_device);
+  const order = ORDER[dev] || ORDER.GN542VF;
+  $("leds").replaceChildren(...order.map(([k, n]) => {
+    const v = k.startsWith("lan.") ? lights?.lan?.[k.slice(4)] : lights?.[k];
+    const d = document.createElement("span");
+    d.className = `fh-led ${LED[v] || "unk"}`;
+    d.append(document.createElement("i"), Object.assign(document.createElement("b"), { textContent: n }));
+    return d;
+  }));
+  $("dev").textContent = lights ? DEVICE[dev] || seen?.ok_device || "" : t().reading;
+  $("strip").classList.toggle("stale", Boolean(lights) && seen?.quality !== "ok");
+  // Pulse on each new read: shows the room the strip is live.
+  if (seen?.seq != null && seen.seq !== stripSeq) {
+    stripSeq = seen.seq;
+    const el = $("strip");
+    el.classList.remove("pulse");
+    void el.offsetWidth;
+    el.classList.add("pulse");
+  }
+}
+
+// ---------- checked trail (U7) ----------
+const TRAIL = ["look", "restart", "back", "line", "booked"];
+let trail = new Set();
+function drawTrail(id) {
+  const el = $(id), done = TRAIL.filter((k) => trail.has(k));
+  el.hidden = !done.length;
+  el.replaceChildren(...done.map((k, i) => {
+    const li = document.createElement("li");
+    if (i === done.length - 1 && id === "trail") li.className = "now";
+    li.innerHTML = '<svg class="i"><use href="#i-check"/></svg>';
+    li.append(t().trail[k]);
+    return li;
+  }));
+}
+
+// ---------- start-up countdown (U4) ----------
+const STARTUP_S = 120; // AIS steps: wait about 2 minutes
+let powerOnAt = 0;
+function tickUp() {
+  if ($("up").hidden || !powerOnAt) return;
+  const left = Math.max(0, STARTUP_S - (Date.now() - powerOnAt) / 1000);
+  $("upTime").textContent = left > 0 ? `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}` : t().almost;
+  $("upTime").classList.toggle("fh-small", left <= 0);
+  $("upArc").style.strokeDashoffset = String(132 * (left / STARTUP_S));
+}
+
+let picking = "";
 function render(s) {
   if (!s) return;
   lastState = s;
-  if (s.seen?.key && s.seen.key !== lastKey) { lastKey = s.seen.key; ev("key", { key: lastKey }); }
-  const card = s.card, slots = s.slots, booked = s.booked;
-  const seen = lang === "en" && s.seen?.sees_en ? s.seen.sees_en : s.seen?.sees_th;
-  $("seen").hidden = !seen;
-  $("seenText").textContent = seen || "";
-  $("booked").hidden = !booked;
-  $("slots").hidden = !(slots?.length && !booked);
-  $("card").hidden = !(card && !booked && !slots?.length);
-  $("guide").hidden = Boolean(booked || slots?.length || (card && !card.step));
+  const seen = s.seen, card = s.card, slots = s.slots, booked = s.booked;
+  if (seen?.key && seen.key !== lastKey) { lastKey = seen.key; ev("key", { key: lastKey }); }
+  const up = !booked && !slots?.length && (card?.path === "starting_up" || Boolean(seen?.starting_up));
+  // Trail: what has happened in this call so far.
+  if (seen?.ok_lights) trail.add("look");
+  if (up || seen?.diagnosis === "no_power" || card?.path === "no_power") trail.add("restart");
+  if (trail.has("restart") && card?.done) trail.add("back");
+  if (slots?.length || booked) trail.add("line");
+  if (booked) trail.add("booked");
+  drawTrail("trail");
+  strip(seen);
+
+  const mode = booked ? "booked" : slots?.length ? "slots" : up ? "up" : card ? "step" : "";
+  for (const id of ["booked", "slots", "up", "step"]) $(id).hidden = mode !== id;
+  $("card").dataset.mode = mode;
+  $("card").hidden = !mode && !sayText;
   if (booked) {
     $("bookedLabel").textContent = pickEn(booked, "label", "label_en");
     $("bookedTech").textContent = `${booked.tech_name} · ${t().smsSent}`;
     lastBooked = booked;
   } else if (slots?.length) {
-    $("chips").replaceChildren(...slots.map((x) => Object.assign(document.createElement("div"), { className: "fh-chip", textContent: pickEn(x, "label", "label_en") })));
+    const tap = Boolean(live);
+    $("chips").replaceChildren(...slots.map((x) => {
+      const b = Object.assign(document.createElement(tap ? "button" : "div"), { className: "fh-chip" });
+      if (tap) { b.type = "button"; b.dataset.slot = x.id; b.disabled = Boolean(picking); }
+      b.classList.toggle("busy", picking === x.id);
+      b.append(Object.assign(document.createElement("span"), { textContent: pickEn(x, "label", "label_en") }));
+      if (picking === x.id) b.append(Object.assign(document.createElement("small"), { textContent: t().booking }));
+      return b;
+    }));
+    if (!picking) $("slotNote").textContent = tap ? t().tapIt : t().sayIt;
+  } else if (up) {
+    $("upTitle").textContent = t().upH;
+    if (seen?.starting_up && seen.startup_s != null) {
+      const at = Date.now() - (seen.startup_s + (seen.age_s || 0)) * 1000;
+      if (!powerOnAt || Math.abs(at - powerOnAt) > 8000) powerOnAt = at;
+    }
+    const prog = seen?.startup_progress || [];
+    const ticks = devOf(seen?.ok_device) === "HG8145X6N" ? ["pon", "wifi"] : ["pon", "wan", "wifi"];
+    $("upTicks").replaceChildren(...ticks.map((k) => {
+      const sp = Object.assign(document.createElement("span"), { className: prog.includes(k) ? "on" : "" });
+      sp.textContent = { pon: "PON", wan: "WAN", wifi: "Wi-Fi" }[k];
+      return sp;
+    }));
+    tickUp();
   } else if (card) {
-    const kind = card.done ? "ok" : card.step ? "step" : "";
-    $("card").className = `fh-sheet${kind ? ` fh-${kind}` : ""}`;
-    $("cardIcon").setAttribute("href", card.done ? "#i-check" : card.step ? "#i-wrench" : "#i-alert");
-    $("cardStep").textContent = card.done ? t().done : card.step ? t().step(card.step, card.total) : t().advice;
-    $("cardTitle").textContent = pickEn(card, "title", "title_en");
-    $("cardText").textContent = pickEn(card, "text", "text_en");
+    const fine = card.path === "normal"; // lights normal, not a fault: no amber wrench
+    $("step").className = `fh-step${card.done ? " fh-ok" : fine ? " fh-fine-ic" : ""}`;
+    $("stepIcon").setAttribute("href", card.done ? "#i-check" : fine ? "#i-router" : "#i-wrench");
+    $("stepTitle").textContent = pickEn(card, "title", "title_en");
+    $("stepText").textContent = pickEn(card, "text", "text_en");
   }
+  if (!up) powerOnAt = 0;
+  // Framing hint (U6): back whenever the picture is not good enough, except while the phone may be down.
+  const q = seen?.quality, readsOver = Boolean(booked || slots?.length);
+  const hint = readsOver || up ? "" : !seen ? t().hint.start : q && q !== "ok" ? t().hint[q] || "" : "";
+  $("hint").textContent = hint;
+  $("hint").hidden = !hint;
+  $("cam").classList.toggle("bad", Boolean(hint && seen));
+  $("guide").hidden = readsOver;
   // The agent ended the call (end_call): hang up after its goodbye.
   // Engine L: wait until Fah's goodbye has played out (13 Dec: it was cut off), else 4.5 s.
   if (s.ended && !endingTimer) {
     if (live) { endingTimer = -1; const c = call; live.whenQuiet().then(() => { if (call === c) finish(s.ended.summary); }); }
     else endingTimer = setTimeout(() => finish(s.ended.summary), 4500);
   }
+}
+
+/** U5: a tapped time books exactly like saying it (the same book tool), then Fah confirms it. */
+async function pickSlot(id) {
+  if (!live || picking || !lastState?.slots?.some((x) => x.id === id)) return;
+  const slot = lastState.slots.find((x) => x.id === id), c = call;
+  picking = id;
+  render(lastState);
+  const r = await live.pick(slot);
+  if (call !== c) return;
+  picking = "";
+  if (!r?.ok && r?.error !== "already_booked") $("slotNote").textContent = t().tapFail;
+  pollNow?.();
+  render(lastState);
 }
 
 function teardown() {
@@ -213,7 +329,9 @@ function teardown() {
   if (call) { flushEv(call); post({ op: "end", call_id: call.id, secret: call.secret }); }
   evq = []; lastKey = "";
   call = null;
-  $("watch").classList.remove("reading");
+  picking = "";
+  pollNow = null;
+  $("strip").classList.remove("reading");
 }
 
 let lastEndSummary = "";
@@ -222,7 +340,15 @@ function renderEnded(summary) {
   const b = lastBooked;
   $("endLead").textContent = summary || (b ? t().bookedFor(pickEn(b, "label", "label_en")) : t().thanks);
   $("endSum").hidden = !b;
-  if (b) $("endTech").textContent = t().sumTech(b.tech_name);
+  $("endSms").hidden = !b?.sms;
+  if (b) {
+    $("endSlot").textContent = t().slotAt(pickEn(b, "label", "label_en"));
+    $("endTech").textContent = t().sumTech(b.tech_name);
+    $("endCaseRow").hidden = !b.case_id;
+    $("endCase").textContent = t().caseNo(String(b.case_id || "").slice(0, 8).toUpperCase());
+    $("endSmsText").textContent = b.sms || "";
+  }
+  drawTrail("endTrail");
 }
 
 function finish(summary) {
@@ -275,7 +401,11 @@ async function start() {
   muted = false;
   $("mute").setAttribute("aria-pressed", "false");
   $("muteIcon").setAttribute("href", "#i-mic");
-  ["capMe", "capAgent", "card", "slots", "booked", "seen"].forEach((id) => ($(id).hidden = true));
+  trail = new Set(); stripSeq = null; powerOnAt = 0; picking = ""; sayText = "";
+  ["step", "up", "slots", "booked", "sayRow", "trail", "card"].forEach((id) => ($(id).hidden = true));
+  $("say").textContent = "";
+  strip(null);
+  $("hint").textContent = t().hint.start; $("hint").hidden = false; $("cam").classList.remove("bad");
   $("guide").hidden = false;
   show("perm");
   let cam;
@@ -317,7 +447,7 @@ async function start() {
   seq = 0;
   // Frames from now on, so the agent can look from its first turn.
   let busy = false, uploads = 0, reads = 0;
-  const watchUi = () => $("watch").classList.toggle("reading", busy || reads > 0);
+  const watchUi = () => $("strip").classList.toggle("reading", busy || reads > 0);
   const send = (f, last) => {
     if (!last) uploads++; else reads++;
     return post({ op: "frame", call_id: c.id, secret: c.secret, seq: String(f.seq), diff: String(f.diff), jpeg: f.jpeg, ...(last ? { last: "1" } : {}) })
@@ -346,7 +476,7 @@ async function start() {
   // One poll at a time: an older reply never renders after a newer one (R13). A poll asked for while
   // one runs goes right after it.
   let again = false;
-  const pollNow = async () => {
+  pollNow = async () => {
     if (!call) return;
     if (polling) { again = true; return; }
     polling = true;
@@ -359,6 +489,7 @@ async function start() {
     }
   };
   timers.push(setInterval(pollNow, 1200));
+  timers.push(setInterval(tickUp, 1000));
 
   if (eng === "live") {
     try {
@@ -426,6 +557,7 @@ document.addEventListener("click", (e) => {
   if (el.id === "go" || el.hasAttribute("data-go")) start();
   else if (el.hasAttribute("data-cancel")) cancel();
   else if (el.dataset.lang) setLang(el.dataset.lang);
+  else if (el.dataset.slot) pickSlot(el.dataset.slot);
   else if (el.id === "hang") finish();
   else if (el.id === "mute") {
     muted = !muted;
@@ -458,3 +590,12 @@ document.addEventListener("visibilitychange", async () => {
 });
 setLang(lang);
 show("idle");
+
+// Screen QA only (scripts/page-qa.mjs serves the page on localhost): drive states without a call.
+if (location.hostname === "localhost") window.__fh = {
+  show, render, caption, setLang,
+  ended: (b, summary, steps = []) => { lastBooked = b; trail = new Set(steps); renderEnded(summary); show("ended"); },
+  live: () => { live = { pick: async () => ({ ok: true }), whenQuiet: async () => {}, stop() {}, camera() {} }; },
+  cam: async () => { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } } }); video.srcObject = stream; await video.play(); },
+  crop: () => { const b = band(video.videoWidth, video.videoHeight); lastGrid = null; const f = grab(true); return { video: [video.videoWidth, video.videoHeight], band: b, jpeg: f?.jpeg }; },
+};

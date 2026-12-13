@@ -208,9 +208,26 @@ export async function startLive(opts) {
       sentKey = s.key;
       pendingKey = s.key;
       const card = state.card ? { title: state.card.title, text: state.card.text, done: Boolean(state.card.done) } : null;
-      const { key, seq, ...note } = s;
+      const { key, seq, ok_lights, ok_device, ...note } = s; // ok_*: the light strip's copy, not for Live
       pending = `[CAMERA] ${JSON.stringify({ ...note, step_card: card })}`;
       flush();
+    },
+    /** U5: the customer tapped a time. Books it through the same tool as a spoken pick, then tells
+     * Live, so Fah confirms it (and does not book again: the tool would answer already_booked). */
+    async pick(slot) {
+      toolsBusy++;
+      try {
+        const id = `tap${Date.now().toString(36)}`;
+        const args = encodeURIComponent(JSON.stringify({ slot_id: slot.id }));
+        const r = await script(`${fnBase}/guest-tool?${q}&id=${id}&name=book_technician&args=${args}&t=${Date.now()}`, () => window.__fvTool?.[id], 20000);
+        opts.onEvent?.("tap", { ok: Boolean(r?.ok), err: String(r?.error || "") });
+        const text = r?.ok
+          ? `(ลูกค้าแตะเลือกเวลานัดบนหน้าจอ ระบบนัดช่างให้แล้ว ไม่ต้องเรียก book_technician อีก) [BOOKED] ${JSON.stringify({ slot: r.slot, tech_name: r.tech_name, sms: r.sms })}`
+          : `(ลูกค้าแตะเลือก "${slot.label}" บนหน้าจอ แต่นัดไม่สำเร็จ) [TOOL] ${JSON.stringify(r ?? { error: "no_reply" })}`;
+        send({ clientContent: { turns: [{ role: "user", parts: [{ text }] }], turnComplete: true } });
+        talking = true; talkAt = Date.now();
+        return r;
+      } finally { toolsBusy--; }
     },
     /** Resolves once Fah has finished her turn and its audio has played out (or after `max` ms). */
     whenQuiet(max = 12000) {
