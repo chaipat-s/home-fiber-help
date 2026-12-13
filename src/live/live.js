@@ -76,7 +76,9 @@ export async function startLive(opts) {
       const id = String(fc.id || Math.random().toString(36).slice(2)).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 60);
       const args = encodeURIComponent(JSON.stringify(fc.args || {}));
       const out = await script(`${fnBase}/guest-tool?${q}&id=${id}&name=${encodeURIComponent(fc.name)}&args=${args}&t=${Date.now()}`, () => window.__fvTool?.[id], 20000);
-      return { id: fc.id, name: fc.name, response: out ?? { error: "no_reply" } };
+      const r = out ?? { error: "no_reply" };
+      opts.onEvent?.("toolres", { name: fc.name, err: String(r.error || ""), slots: r.slots?.length ?? null, ok: Boolean(r.ok) });
+      return { id: fc.id, name: fc.name, response: r };
     }));
     send({ toolResponse: { functionResponses: res } });
     talking = true; talkAt = Date.now(); // Live answers the tool result next: hold camera notes until that turn completes (F8)
@@ -103,7 +105,11 @@ export async function startLive(opts) {
       opts.onCaption("user", meText.trim());
     }
     if (sc.outputTranscription?.text) { agentText += sc.outputTranscription.text; const c = clean(agentText); if (c) opts.onCaption("assistant", c); }
-    if (sc.turnComplete || sc.interrupted) { meText = ""; agentText = ""; talking = false; audioOn = false; flush(); }
+    if (sc.turnComplete || sc.interrupted) {
+      // Test log (rehearsal review): what each side said in this turn.
+      if (meText.trim()) opts.onEvent?.("cust", { text: meText.trim() });
+      if (clean(agentText)) opts.onEvent?.("fah", { text: clean(agentText), cut: Boolean(sc.interrupted), tags: /<[^>]*>/.test(agentText) });
+      meText = ""; agentText = ""; talking = false; audioOn = false; flush(); }
   }
 
   function open(tok, resume) {
@@ -182,7 +188,7 @@ export async function startLive(opts) {
     if (!pending || talking || toolsBusy || reconnecting || Date.now() - heardAt < HOLD_SPEECH_MS) return;
     // Socket down (reconnecting): keep the note; the hold timer sends it once the session is back (L5).
     if (!send({ clientContent: { turns: [{ role: "user", parts: [{ text: pending }] }], turnComplete: true } })) return;
-    opts.onEvent?.("note", { key: pendingKey });
+    opts.onEvent?.("note", { key: pendingKey, age: lastState?.seen?.age_s ?? null });
     pending = "";
   }
 
