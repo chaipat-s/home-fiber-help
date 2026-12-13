@@ -80,7 +80,7 @@ export async function startLive(opts) {
     talking = true; talkAt = Date.now(); // Live answers the tool result next: hold camera notes until that turn completes (F8)
   }
 
-  const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
+  const send = (m) => { if (ws?.readyState !== 1) return false; ws.send(JSON.stringify(m)); return true; };
 
   async function onMessage(ev) {
     const m = JSON.parse(typeof ev.data === "string" ? ev.data : await ev.data.text());
@@ -168,8 +168,9 @@ export async function startLive(opts) {
   function flush() {
     // A turn that never completes (no reply after a tool result) must not hold notes forever.
     if (talking && Date.now() - talkAt > 10000) talking = false;
-    if (!pending || talking || toolsBusy || Date.now() - heardAt < HOLD_SPEECH_MS) return;
-    send({ clientContent: { turns: [{ role: "user", parts: [{ text: pending }] }], turnComplete: true } });
+    if (!pending || talking || toolsBusy || reconnecting || Date.now() - heardAt < HOLD_SPEECH_MS) return;
+    // Socket down (reconnecting): keep the note; the hold timer sends it once the session is back (L5).
+    if (!send({ clientContent: { turns: [{ role: "user", parts: [{ text: pending }] }], turnComplete: true } })) return;
     opts.onEvent?.("note", { key: pendingKey });
     pending = "";
   }
