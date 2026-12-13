@@ -11,6 +11,8 @@ const b64 = (bytes) => {
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   return btoa(s);
 };
+// Live's transcript sometimes carries control tags (e.g. "<action>", seen 13 Dec): never show them.
+const clean = (t) => t.replace(/<[^>]*>?/g, "").replace(/\[[A-Z_]+\]/g, "").replace(/\s+/g, " ").trim();
 const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 /** Loads a public script Function and returns what it set on window (cross-origin read). */
@@ -100,7 +102,7 @@ export async function startLive(opts) {
       meText += sc.inputTranscription.text;
       opts.onCaption("user", meText.trim());
     }
-    if (sc.outputTranscription?.text) { agentText += sc.outputTranscription.text; opts.onCaption("assistant", agentText.trim()); }
+    if (sc.outputTranscription?.text) { agentText += sc.outputTranscription.text; const c = clean(agentText); if (c) opts.onCaption("assistant", c); }
     if (sc.turnComplete || sc.interrupted) { meText = ""; agentText = ""; talking = false; audioOn = false; flush(); }
   }
 
