@@ -41,32 +41,35 @@ function readState(callId, secret) {
 
 // Frame gate: send a burst when the picture changed inside the framing band (around the on-screen
 // guide, where the router lights are: one cell is enough, a single LED), or every 2 s (F1).
-// A burst is 3 frames 300 ms apart, so a blinking light shows; its last frame asks the server to read
-// the lights in the background, so the agent's look answers at once.
+// A burst is 2 frames 300 ms apart, so a blinking light shows (L2); its last frame asks the server to
+// read the lights in the background. Frames are cropped to the band (L1) and sent without waiting
+// for the upload, so the read starts ~0.3 s + one upload after the change.
 const GW = 48, GH = 34, CELL = 32, MEAN = 2.5, KEEPALIVE_MS = 2000, MAX_SIDE = 960, QUALITY = 0.72;
-const BURST = 3, BURST_GAP_MS = 300, GATE_MS = 300;
+const BURST_GAP_MS = 300, GATE_MS = 300, MAX_UPLOADS = 2;
 const big = document.createElement("canvas");
 const small = Object.assign(document.createElement("canvas"), { width: GW, height: GH });
 let lastGrid = null, lastAt = 0, seq = 0, wantBurst = false;
 
-/** The framing band in video pixels: the guide box (as drawn, or its CSS default) plus a margin,
- * mapped through object-fit: cover. */
+/** The framing band in video pixels: the full video width, from 0.4 guide heights above the guide
+ * box (as drawn, or its CSS default) to 0.75 below it (the lights sit at the router's front edge,
+ * often under the guide), mapped through object-fit: cover. Used for the gate and the sent crop.
+ * Mirrored in scripts/crop.py for the benches. */
 function band(w, h) {
   const vw = innerWidth, vh = innerHeight;
   const r = $("guide").getBoundingClientRect();
   const bw = r.width || Math.min(vw * 0.72, 300), bh = r.height || bw / 1.4;
-  const bx = r.width ? r.left : (vw - bw) / 2, by = r.width ? r.top : vh * 0.16;
-  const m = 0.25, sc = Math.max(vw / w, vh / h), ox = (vw - w * sc) / 2, oy = (vh - h * sc) / 2;
-  const x0 = Math.max(0, (bx - bw * m - ox) / sc), y0 = Math.max(0, (by - bh * m - oy) / sc);
-  const x1 = Math.min(w, (bx + bw * (1 + m) - ox) / sc), y1 = Math.min(h, (by + bh * (1 + m) - oy) / sc);
-  return x1 - x0 > 16 && y1 - y0 > 16 ? [x0, y0, x1 - x0, y1 - y0] : [0, 0, w, h];
+  const by = r.width ? r.top : vh * 0.16;
+  const sc = Math.max(vw / w, vh / h), oy = (vh - h * sc) / 2;
+  const y0 = Math.max(0, (by - bh * 0.4 - oy) / sc), y1 = Math.min(h, (by + bh * 1.75 - oy) / sc);
+  return y1 - y0 > 16 ? [0, Math.round(y0), w, Math.round(y1 - y0)] : [0, 0, w, h];
 }
 
 function grab(force = false) {
   const w = video.videoWidth, h = video.videoHeight;
   if (!w || !h) return null;
+  const b = band(w, h);
   const g = small.getContext("2d", { willReadFrequently: true });
-  g.drawImage(video, ...band(w, h), 0, 0, GW, GH);
+  g.drawImage(video, ...b, 0, 0, GW, GH);
   const grid = g.getImageData(0, 0, GW, GH).data;
   let changed = true, diff = 255;
   if (lastGrid) {
@@ -87,11 +90,13 @@ function grab(force = false) {
   if (!force && !changed && now - lastAt < KEEPALIVE_MS) return null;
   lastGrid = new Uint8ClampedArray(grid);
   lastAt = now;
-  const s = Math.min(1, MAX_SIDE / Math.max(w, h));
-  big.width = Math.round(w * s);
-  big.height = Math.round(h * s);
-  big.getContext("2d").drawImage(video, 0, 0, big.width, big.height);
-  return { jpeg: big.toDataURL("image/jpeg", QUALITY).split(",")[1], diff: Math.round(diff * 10) / 10, seq: seq++ };
+  const s = Math.min(1, MAX_SIDE / Math.max(b[2], b[3]));
+  big.width = Math.round(b[2] * s);
+  big.height = Math.round(b[3] * s);
+  big.getContext("2d").drawImage(video, ...b, 0, 0, big.width, big.height);
+  let jpeg = big.toDataURL("image/jpeg", QUALITY).split(",")[1];
+  if (jpeg.length > 280000) jpeg = big.toDataURL("image/jpeg", 0.55).split(",")[1]; // the server takes up to 300k chars
+  return { jpeg, diff: Math.round(diff * 10) / 10, seq: seq++ };
 }
 
 let client = null, session = null, voice = null, stream = null, wakeLock = null;
@@ -271,7 +276,7 @@ async function start() {
   try {
     cam = await navigator.mediaDevices.getUserMedia({
       audio: false,
-      video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
     });
   } catch {
     if (!stale()) fail("cam");
@@ -303,51 +308,49 @@ async function start() {
   lastGrid = null;
   seq = 0;
   // Frames from now on, so the agent can look from its first turn.
-  let busy = false, reading = false;
-  const send = (f, last) =>
-    post({ op: "frame", call_id: c.id, secret: c.secret, seq: String(f.seq), diff: String(f.diff), jpeg: f.jpeg, ...(last ? { last: "1" } : {}) });
-  timers.push(setInterval(async () => {
-    if (busy || !call) return;
+  let busy = false, uploads = 0, reads = 0;
+  const watchUi = () => $("watch").classList.toggle("reading", busy || reads > 0);
+  const send = (f, last) => {
+    if (!last) uploads++; else reads++;
+    return post({ op: "frame", call_id: c.id, secret: c.secret, seq: String(f.seq), diff: String(f.diff), jpeg: f.jpeg, ...(last ? { last: "1" } : {}) })
+      .finally(() => { if (!last) uploads--; else reads--; watchUi(); });
+  };
+  timers.push(setInterval(() => {
+    // Uploads are not awaited; on a slow uplink at most MAX_UPLOADS plain frames are in flight.
+    if (busy || !call || uploads >= MAX_UPLOADS) return;
     const first = grab(wantBurst);
     wantBurst = false;
     if (!first) return;
     busy = true;
-    $("watch").classList.add("reading");
-    try {
-      await send(first, false);
-      for (let i = 1; i < BURST && call === c; i++) {
-        await new Promise((r) => setTimeout(r, BURST_GAP_MS));
-        const f = grab(true);
-        if (!f) break;
-        // Always ask for the read: the server skips it if one is running and that read re-reads newer frames (F2).
-        const last = i === BURST - 1;
-        if (!last) await send(f, false);
-        else {
-          // The reply comes after the read (~2 s): do not hold the next burst for it.
-          reading = true;
-          send(f, true).finally(() => {
-            reading = false;
-            if (!busy) $("watch").classList.remove("reading");
-          });
-        }
-      }
-    } finally {
+    watchUi();
+    send(first, false);
+    setTimeout(() => {
       busy = false;
-      if (!reading) $("watch").classList.remove("reading");
-    }
+      const f = call === c && grab(true);
+      // The reply to the last frame comes once the server read it (it waits for a running read):
+      // poll the state at once, so the change reaches Live without waiting for the next poll (L4).
+      if (f) send(f, true).then(() => call === c && pollNow());
+      watchUi();
+    }, BURST_GAP_MS);
   }, GATE_MS));
   timers.push(setInterval(() => flushEv(c), 2000));
   ev("start", { engine: eng });
-  timers.push(setInterval(async () => {
-    if (!call || polling) return; // one poll at a time: an older reply never renders after a newer one (R13)
+  // One poll at a time: an older reply never renders after a newer one (R13). A poll asked for while
+  // one runs goes right after it.
+  let again = false;
+  const pollNow = async () => {
+    if (!call) return;
+    if (polling) { again = true; return; }
     polling = true;
     try {
       const s = await readState(c.id, c.secret);
       if (call === c && s) { render(s); live?.camera(s); }
     } finally {
       polling = false;
+      if (again && call === c) { again = false; pollNow(); }
     }
-  }, 1200));
+  };
+  timers.push(setInterval(pollNow, 1200));
 
   if (eng === "live") {
     try {
@@ -435,7 +438,7 @@ document.addEventListener("visibilitychange", async () => {
   if (stream?.getVideoTracks().some((tr) => tr.readyState === "live")) return;
   const cam = await navigator.mediaDevices.getUserMedia({
     audio: false,
-    video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+    video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
   }).catch(() => null);
   if (!cam) return;
   if (call !== c) return cam.getTracks().forEach((tr) => tr.stop());
