@@ -12,7 +12,7 @@ const b64 = (bytes) => {
   return btoa(s);
 };
 // Live's transcript sometimes carries control tags (e.g. "<action>", seen 13 Dec): never show them.
-const clean = (t) => t.replace(/<[^>]*>?/g, "").replace(/\[[A-Z_]+\]/g, "").replace(/\s+/g, " ").trim();
+const clean = (t) => t.replace(/<[^>]*>?/g, "").replace(/\[[^\]]*\]?/g, "").replace(/[_|]{1,}\s*$/g, "").replace(/\s+/g, " ").trim(); // also "[calls check_line]" (14 Dec probe)
 const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 /** Loads a public script Function and returns what it set on window (cross-origin read). */
