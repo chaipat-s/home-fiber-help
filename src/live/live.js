@@ -110,7 +110,7 @@ export async function startLive(opts) {
     if (sc.turnComplete || sc.interrupted) {
       // Test log (rehearsal review): what each side said in this turn.
       if (meText.trim()) { opts.onEvent?.("cust", { text: meText.trim() }); said.push(`ลูกค้า: ${meText.trim().slice(0, 200)}`); }
-      if (clean(agentText)) { opts.onEvent?.("fah", { text: clean(agentText), cut: Boolean(sc.interrupted), tags: /<[^>]*>/.test(agentText) }); said.push(`น้องฟ้า: ${clean(agentText).slice(0, 240)}`); }
+      if (clean(agentText)) { opts.onEvent?.("fah", { text: clean(agentText), cut: Boolean(sc.interrupted), tags: /<[^>]*>/.test(agentText) }); said.push(`น้องมะนาว: ${clean(agentText).slice(0, 240)}`); }
       while (said.length > 14) said.shift();
       if (agentText) turns++;
       meText = ""; agentText = ""; talking = false; audioOn = false; flush(); }
