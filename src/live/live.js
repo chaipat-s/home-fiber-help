@@ -37,6 +37,7 @@ export async function startLive(opts) {
   const { fnBase, call, ctx } = opts;
   const q = `call_id=${call.id}&secret=${call.secret}`;
   let turns = 0; // Fah's completed turns (whenQuiet)
+  const said = []; // last turns of both sides: a fresh session after a dropped one carries on from them (14 Dec)
   let ws = null, stopped = false, handle = "", micStream = null, micNode = null;
   let playAt = 0, sources = [], meText = "", agentText = "";
   let pendingKey = "", audioOn = false, talkAt = 0, talking = false, pending = "", sentKey = "", heardAt = 0, toolsBusy = 0, lastState = null;
@@ -108,8 +109,9 @@ export async function startLive(opts) {
     if (sc.outputTranscription?.text) { agentText += sc.outputTranscription.text; const c = clean(agentText); if (c) opts.onCaption("assistant", c); }
     if (sc.turnComplete || sc.interrupted) {
       // Test log (rehearsal review): what each side said in this turn.
-      if (meText.trim()) opts.onEvent?.("cust", { text: meText.trim() });
-      if (clean(agentText)) opts.onEvent?.("fah", { text: clean(agentText), cut: Boolean(sc.interrupted), tags: /<[^>]*>/.test(agentText) });
+      if (meText.trim()) { opts.onEvent?.("cust", { text: meText.trim() }); said.push(`ลูกค้า: ${meText.trim().slice(0, 200)}`); }
+      if (clean(agentText)) { opts.onEvent?.("fah", { text: clean(agentText), cut: Boolean(sc.interrupted), tags: /<[^>]*>/.test(agentText) }); said.push(`น้องฟ้า: ${clean(agentText).slice(0, 240)}`); }
+      while (said.length > 14) said.shift();
       if (agentText) turns++;
       meText = ""; agentText = ""; talking = false; audioOn = false; flush(); }
   }
@@ -129,7 +131,10 @@ export async function startLive(opts) {
       };
       s.onerror = () => { if (!ready) { clearTimeout(timer); bad(new Error("ws")); } };
       // Closed before setup (e.g. a resume handle the server no longer knows): fail now, not after 12 s.
-      s.onclose = () => { if (!ready) { clearTimeout(timer); bad(new Error("closed")); } else if (ws === s && !stopped) reconnect(); };
+      s.onclose = (e) => {
+        if (!ready) { clearTimeout(timer); bad(new Error("closed")); return; }
+        if (ws === s && !stopped) { opts.onEvent?.("closed", { code: e.code, reason: String(e.reason || "").slice(0, 120) }); reconnect(); }
+      };
     });
   }
 
@@ -153,7 +158,8 @@ export async function startLive(opts) {
         const st = lastState || {};
         const screen = st.booked ? { booked: { label: st.booked.label, tech_name: st.booked.tech_name } }
           : st.slots?.length ? { slots: st.slots.map((x) => ({ id: x.id, label: x.label })) } : {};
-        send({ clientContent: { turns: [{ role: "user", parts: [{ text: `(สายเชื่อมต่อใหม่ ไม่ต้องทักทายซ้ำ ทำต่อจากเดิม) [SCREEN] ${JSON.stringify(screen)}` }] }], turnComplete: true } });
+        const past = said.length ? ` [TRANSCRIPT] ${said.join(" | ")}` : "";
+        send({ clientContent: { turns: [{ role: "user", parts: [{ text: `(สายเชื่อมต่อใหม่ ไม่ต้องทักทายซ้ำ ทำต่อจากเดิม) [SCREEN] ${JSON.stringify(screen)}${past}` }] }], turnComplete: true } });
         talking = true; talkAt = Date.now(); // its reply comes first; the camera note follows on turnComplete
         sentKey = "";
         if (lastState) api.camera(lastState);
