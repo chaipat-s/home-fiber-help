@@ -37,6 +37,7 @@ export async function startLive(opts) {
   const { fnBase, call, ctx } = opts;
   const q = `call_id=${call.id}&secret=${call.secret}`;
   let turns = 0; // Fah's completed turns (whenQuiet)
+  let lastFah = ""; // Fah's last completed turn (did she already say goodbye?)
   const said = []; // last turns of both sides: a fresh session after a dropped one carries on from them (14 Dec)
   let ws = null, stopped = false, handle = "", micStream = null, micNode = null;
   let playAt = 0, sources = [], meText = "", agentText = "";
@@ -82,7 +83,13 @@ export async function startLive(opts) {
       opts.onEvent?.("toolres", { name: fc.name, err: String(r.error || ""), slots: r.slots?.length ?? null, ok: Boolean(r.ok) });
       return { id: fc.id, name: fc.name, response: r };
     }));
-    send({ toolResponse: { functionResponses: res } });
+    // end_call after the goodbye: no result back, so Live has nothing to answer (14 Dec probes: a second
+    // goodbye, once "(ไม่ตอบกลับ)" read aloud). The page hangs up when her audio has played out (whenQuiet).
+    const bye = /สวัสดีค่ะ|ขอบคุณที่ใช้บริการ|goodbye|bye/i.test(`${lastFah} ${agentText}`);
+    const out = res.filter((r) => !(r.name === "end_call" && r.response?.ok && bye));
+    if (out.length < res.length) opts.onEvent?.("quiet_end");
+    if (!out.length) return;
+    send({ toolResponse: { functionResponses: out } });
     talking = true; talkAt = Date.now(); // Live answers the tool result next: hold camera notes until that turn completes (F8)
   }
 
@@ -110,6 +117,7 @@ export async function startLive(opts) {
     if (sc.turnComplete || sc.interrupted) {
       // Test log (rehearsal review): what each side said in this turn.
       if (meText.trim()) { opts.onEvent?.("cust", { text: meText.trim() }); said.push(`ลูกค้า: ${meText.trim().slice(0, 200)}`); }
+      if (clean(agentText)) lastFah = clean(agentText);
       if (clean(agentText)) { opts.onEvent?.("fah", { text: clean(agentText), cut: Boolean(sc.interrupted), tags: /<[^>]*>/.test(agentText) }); said.push(`น้องมะนาว: ${clean(agentText).slice(0, 240)}`); }
       while (said.length > 14) said.shift();
       if (agentText) turns++;
