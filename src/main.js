@@ -6,6 +6,7 @@ import { createWonderful } from "@wonderful/web";
 import config from "../config.json";
 import { T } from "./i18n.js";
 import { startLive } from "./live/live.js";
+import { REC, makeRec, offer } from "./rec.js";
 
 const $ = (id) => document.getElementById(id);
 const app = $("app");
@@ -120,7 +121,7 @@ const urlEngine = ENGINE_ALIAS[new URLSearchParams(location.search).get("engine"
 // The server picks the engine from the presenter's setting at call start; the page uses the engine
 // the server confirms (13 Dec: a slow engine lookup on 4G fell back to W). Default L.
 let engine = urlEngine || "live";
-let live = null, liveCtx = null;
+let live = null, liveCtx = null, rec = null, recT0 = 0; // rec: ?rec=1 call audio (rec.js)
 
 // ---------- language ----------
 let lang = "th";
@@ -317,6 +318,7 @@ function teardown() {
   voice = null;
   live?.stop();
   live = null;
+  if (rec) { offer(rec.stop(), `fh-${(call?.id || "call").slice(0, 8)}`); rec = null; }
   liveCtx?.mic.close().catch(() => {});
   liveCtx = null;
   session?.close().catch(() => {});
@@ -393,6 +395,7 @@ async function start() {
     const ac = new AudioContext();
     ac.resume().catch(() => {});
     liveCtx = { mic: ac, play: ac };
+    if (REC) { try { rec = makeRec(ac); recT0 = rec.start(); } catch { rec = null; } }
   }
   const stale = () => my !== gen;
   failKind = "";
@@ -442,7 +445,7 @@ async function start() {
     if (confirmed && ENGINE_ALIAS[st.engine]) eng = engine = ENGINE_ALIAS[st.engine];
   }
   if (!confirmed) return fail("net");
-  if (eng !== "live") { liveCtx?.mic.close().catch(() => {}); liveCtx = null; }
+  if (eng !== "live") { rec?.stop(); rec = null; liveCtx?.mic.close().catch(() => {}); liveCtx = null; }
   lastGrid = null;
   seq = 0;
   // Frames from now on, so the agent can look from its first turn.
@@ -473,6 +476,7 @@ async function start() {
   }, GATE_MS));
   timers.push(setInterval(() => flushEv(c), 2000));
   ev("start", { engine: eng, v: __BUILD__ }); // page build: call-log shows a stale cached page
+  if (rec) ev("rec", { t0: recT0 }); // sync point for the film: recording start, same clock as every event
   // One poll at a time: an older reply never renders after a newer one (R13). A poll asked for while
   // one runs goes right after it.
   let again = false;
@@ -501,6 +505,7 @@ async function start() {
         onLost: () => call === c && fail("net"),
         onSpeech: () => { wantBurst = true; ev("speech"); }, // F5: fresh read by the time the customer finishes
         onEvent: ev,
+        recIn: rec?.agentIn, onMic: (m) => rec?.mic(m),
       });
       if (stale()) return l.stop();
       live = l;

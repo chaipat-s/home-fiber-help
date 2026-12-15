@@ -58,6 +58,7 @@ export async function startLive(opts) {
     const src = ctx.play.createBufferSource();
     src.buffer = buf;
     src.connect(ctx.play.destination);
+    if (opts.recIn) src.connect(opts.recIn); // ?rec=1 (rec.js)
     const at = Math.max(ctx.play.currentTime + 0.02, playAt);
     src.start(at);
     playAt = at + buf.duration;
@@ -186,6 +187,7 @@ export async function startLive(opts) {
   micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } })
     .catch(() => { throw new Error("permission_denied"); });
   await ctx.mic.audioWorklet.addModule(new URL("./worklets/live-mic.js", document.baseURI).href);
+  opts.onMic?.(micStream);
   micNode = new AudioWorkletNode(ctx.mic, "live-mic");
   micNode.port.onmessage = (e) => {
     if (!opts.isMuted()) send({ realtimeInput: { audio: { data: b64(new Uint8Array(e.data.buffer)), mimeType: "audio/pcm;rate=16000" } } });
