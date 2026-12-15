@@ -6,7 +6,7 @@ import { createWonderful } from "@wonderful/web";
 import config from "../config.json";
 import { T } from "./i18n.js";
 import { startLive } from "./live/live.js";
-import { REC, makeRec, offer } from "./rec.js";
+import { REC, makeRec, offer, badge } from "./rec.js";
 
 const $ = (id) => document.getElementById(id);
 const app = $("app");
@@ -117,7 +117,7 @@ async function flushEv(c) {
 // W = Wonderful agent + frames, wlive = Wonderful agent with Gemini 4 Live voice, live = Gemini 4 Live
 // direct (engine L). The presenter picks it in the App; ?engine=w|wlive|live overrides for a test.
 const ENGINE_ALIAS = { w: "wonderful", wonderful: "wonderful", wl: "wlive", wlive: "wlive", l: "live", live: "live" };
-const urlEngine = ENGINE_ALIAS[new URLSearchParams(location.search).get("engine") || ""] || "";
+const urlEngine = ENGINE_ALIAS[(new URLSearchParams(location.search).get("engine") || "").split("?")[0]] || "";
 // The server picks the engine from the presenter's setting at call start; the page uses the engine
 // the server confirms (13 Dec: a slow engine lookup on 4G fell back to W). Default L.
 let engine = urlEngine || "live";
@@ -318,7 +318,7 @@ function teardown() {
   voice = null;
   live?.stop();
   live = null;
-  if (rec) { offer(rec.stop(), `fh-${(call?.id || "call").slice(0, 8)}`); rec = null; }
+  if (rec) { offer(rec.stop(), `fh-${(call?.id || "call").slice(0, 8)}`); rec = null; badge("REC saved: tap the bar"); }
   liveCtx?.mic.close().catch(() => {});
   liveCtx = null;
   session?.close().catch(() => {});
@@ -395,7 +395,7 @@ async function start() {
     const ac = new AudioContext();
     ac.resume().catch(() => {});
     liveCtx = { mic: ac, play: ac };
-    if (REC) { try { rec = makeRec(ac); recT0 = rec.start(); } catch { rec = null; } }
+    if (REC) { try { rec = makeRec(ac); recT0 = rec.start(); badge("REC ●"); } catch (e) { rec = null; badge(`REC failed: ${String(e?.message || e).slice(0, 40)}`, true); } }
   }
   const stale = () => my !== gen;
   failKind = "";

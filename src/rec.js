@@ -1,7 +1,27 @@
 // ?rec=1, for filming only: records the call audio inside the page, because an iPhone screen
 // recording drops the audio of a live call (15 Dec). Left channel: Manow (Live's voice as played),
 // right: the customer's mic. The file is offered as a download when the call ends.
-export const REC = new URLSearchParams(location.search).get("rec") === "1" && typeof MediaRecorder !== "undefined";
+// Sticky (15 Dec: a full take opened without ?rec=1 and lost its audio): ?rec=1 turns it on for this
+// browser until ?rec=0. A small badge shows it on every screen, so a missing recording is seen before the call.
+const q = (/[?&]rec=([01])/.exec(location.href) || [])[1] || null; // also "?engine=live?rec=1" (a second "?", 15 Dec)
+const stored = () => { try { if (q === "1") localStorage.setItem("fh-rec", "1"); if (q === "0") localStorage.removeItem("fh-rec"); return localStorage.getItem("fh-rec") === "1"; } catch { return q === "1"; } };
+export const REC = (q === "1" || (q !== "0" && stored())) && typeof MediaRecorder !== "undefined";
+if (q) stored();
+
+/** The badge: "REC ready" before a call, "REC ●" while recording, red if the recorder failed. */
+export function badge(text, bad = false) {
+  if (!REC) return;
+  let b = document.getElementById("recBadge");
+  if (!b) {
+    b = document.createElement("div");
+    b.id = "recBadge";
+    b.style.cssText = "position:fixed;left:8px;bottom:8px;z-index:98;padding:3px 8px;border-radius:8px;font:600 11px system-ui;color:#fff;pointer-events:none";
+    document.body.appendChild(b);
+  }
+  b.textContent = text;
+  b.style.background = bad ? "#c62828" : "rgba(0,0,0,.55)";
+}
+if (REC) badge("REC ready");
 
 export function makeRec(ctx) {
   const dest = ctx.createMediaStreamDestination();
