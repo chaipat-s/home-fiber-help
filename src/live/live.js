@@ -12,7 +12,7 @@ const b64 = (bytes) => {
   return btoa(s);
 };
 // Live's transcript sometimes carries control tags (e.g. "<action>", seen 13 Dec): never show them.
-const clean = (t) => t.replace(/<[^>]*>?/g, "").replace(/\[[^\]]*\]?/g, "").replace(/[\s_|]+$/g, "").replace(/\s+/g, " ").trim(); // also "[calls check_line]" (14 Dec probe)
+const clean = (t) => t.replace(/\s*call:\s*\w+\s*\{[^}]*\}?/g, "").replace(/<[^>]*>?/g, "").replace(/\[[^\]]*\]?/g, "").replace(/[\s_|]+$/g, "").replace(/\s+/g, " ").trim(); // also "[calls check_line]" (14 Dec probe)
 const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 /** Loads a public script Function and returns what it set on window (cross-origin read). */
@@ -121,6 +121,10 @@ export async function startLive(opts) {
       if (clean(agentText)) lastFah = clean(agentText);
       if (clean(agentText)) { opts.onEvent?.("fah", { text: clean(agentText), cut: Boolean(sc.interrupted), tags: /<[^>]*>/.test(agentText) }); said.push(`ผู้ช่วย: ${clean(agentText).slice(0, 240)}`); }
       while (said.length > 14) said.shift();
+      // Live sometimes writes a tool call as speech text (16 Dec probe, 1 in 10: "call:end_call{outcome:...}").
+      // Run it for real so the call still ends and the outcome is saved.
+      const fake = /call:\s*end_call\s*\{[^}]*outcome:\s*"?(\w+)/.exec(agentText);
+      if (fake) { opts.onEvent?.("fake_tool", { name: "end_call" }); tools([{ id: `fake${Date.now()}`, name: "end_call", args: { outcome: fake[1], summary: "" } }]); }
       if (agentText) turns++;
       meText = ""; agentText = ""; talking = false; audioOn = false; flush(); }
   }
