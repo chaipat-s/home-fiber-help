@@ -13,6 +13,7 @@ for (const f of ["microphone.js", "playback.js"]) cpSync(`node_modules/@wonderfu
 cpSync("src/live/mic-worklet.js", `${out}/worklets/live-mic.js`);
 cpSync("src/style.css", `${out}/style.css`);
 cpSync("src/fonts", `${out}/fonts`, { recursive: true });
+cpSync("src/brand", `${out}/brand`, { recursive: true });
 writeFileSync(`${out}/index.html`, readFileSync("src/index.html", "utf8").replaceAll("__V__", v));
 writeFileSync(`${out}/.nojekyll`, "");
 console.log(`built ${out}/ (v ${v})`);

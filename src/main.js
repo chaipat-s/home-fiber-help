@@ -123,10 +123,35 @@ const urlEngine = ENGINE_ALIAS[(new URLSearchParams(location.search).get("engine
 let engine = urlEngine || "live";
 let live = null, liveCtx = null, rec = null, recT0 = 0; // rec: ?rec=1 call audio (rec.js)
 
+// ---------- brand (stage 5) ----------
+// AIS (อุ่นใจ) or True (มะลิ). ?brand=ais|true wins; else the presenter's pick (read at load, cached).
+// The call row keeps the brand it started with: prompt, greeting and SMS follow it. Logos: docs/brand.md.
+const BRANDS = {
+  ais: { name: { th: "อุ่นใจ", en: "Aunjai" }, service: "AIS 3BB Fibre", logo: "brand/ais-3bb-fibre3-logo.png", av: "อ", theme: "#1E3D35" },
+  true: { name: { th: "มะลิ", en: "Mali" }, service: "True Online", logo: "brand/true-logo-red.png", av: "ม", theme: "#5A0E14" },
+};
+const urlBrand = BRANDS[new URLSearchParams(location.search).get("brand")] ? new URLSearchParams(location.search).get("brand") : "";
+let brand = urlBrand || (() => { try { return BRANDS[localStorage.getItem("fh-brand")] ? localStorage.getItem("fh-brand") : "ais"; } catch { return "ais"; } })();
+function setBrand(b) {
+  if (!BRANDS[b]) return;
+  brand = b;
+  const B = BRANDS[b];
+  document.documentElement.dataset.brand = b;
+  document.title = `${B.service} · ${B.name.th}`;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", B.theme);
+  $("logo").src = B.logo; $("logo").alt = B.service;
+  document.querySelectorAll(".fh-av").forEach((el) => (el.textContent = B.av));
+  if (!urlBrand) try { localStorage.setItem("fh-brand", b); } catch {}
+  if (typeof setLang === "function" && lang) setLang(lang);
+}
+
 // ---------- language ----------
 let lang = "th";
 try { lang = localStorage.getItem("fh-lang") === "en" ? "en" : "th"; } catch {}
-const t = () => T[lang];
+/** Screen text for the language, with {a} = this brand's assistant name. */
+const fill = (o, a) => (typeof o === "string" ? o.replaceAll("{a}", a) : o && typeof o === "object" && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, fill(v, a)])) : o);
+const tCache = {};
+const t = () => (tCache[`${brand}:${lang}`] ??= fill(T[lang], BRANDS[brand].name[lang]));
 /** Server text: the English field when the switch is EN and the server sent one, else Thai. */
 const pickEn = (o, th, en) => (lang === "en" && o?.[en]) || o?.[th] || "";
 let failKind = "";
@@ -195,7 +220,7 @@ function strip(seen) {
 }
 
 // ---------- checked trail (U7) ----------
-const TRAIL = ["look", "restart", "back", "line", "booked"];
+const TRAIL = ["look", "restart", "back", "reset", "line", "booked"];
 let trail = new Set();
 function drawTrail(id) {
   const el = $(id), done = TRAIL.filter((k) => trail.has(k));
@@ -231,13 +256,16 @@ function render(s) {
   if (seen?.ok_lights) trail.add("look");
   if (up || seen?.diagnosis === "no_power" || card?.path === "no_power") trail.add("restart");
   if (trail.has("restart") && card?.done) trail.add("back");
+  if (s.reset?.status === "done") trail.add("reset");
   if (slots?.length || booked) trail.add("line");
   if (booked) trail.add("booked");
   drawTrail("trail");
   strip(seen);
 
-  const mode = booked ? "booked" : slots?.length ? "slots" : up ? "up" : card ? "step" : "";
-  for (const id of ["booked", "slots", "up", "step"]) $(id).hidden = mode !== id;
+  // Remote signal reset (stage 2): its card stays until times or a booking show.
+  const reset = s.reset?.status === "running" || s.reset?.status === "done" ? s.reset.status : "";
+  const mode = booked ? "booked" : slots?.length ? "slots" : reset ? "reset" : up ? "up" : card ? "step" : "";
+  for (const id of ["booked", "slots", "reset", "up", "step"]) $(id).hidden = mode !== id;
   $("card").dataset.mode = mode;
   $("card").hidden = !mode && !sayText;
   if (booked) {
@@ -255,6 +283,12 @@ function render(s) {
       return b;
     }));
     if (!picking) $("slotNote").textContent = tap ? t().tapIt : t().sayIt;
+  } else if (reset) {
+    const done = reset === "done";
+    $("reset").className = `fh-step${done ? " fh-ok" : " fh-run"}`;
+    $("resetIcon").setAttribute("href", done ? "#i-check" : "#i-redo");
+    $("resetTitle").textContent = done ? t().resetDone : t().resetRun;
+    $("resetText").textContent = done ? t().resetDoneP : t().resetRunP;
   } else if (up) {
     $("upTitle").textContent = t().upH;
     if (seen?.starting_up && seen.startup_s != null) {
@@ -405,7 +439,7 @@ async function start() {
   $("mute").setAttribute("aria-pressed", "false");
   $("muteIcon").setAttribute("href", "#i-mic");
   trail = new Set(); stripSeq = null; powerOnAt = 0; picking = ""; sayText = "";
-  ["step", "up", "slots", "booked", "sayRow", "trail", "card"].forEach((id) => ($(id).hidden = true));
+  ["step", "reset", "up", "slots", "booked", "sayRow", "trail", "card"].forEach((id) => ($(id).hidden = true));
   $("say").textContent = "";
   strip(null);
   $("hint").textContent = t().hint.start; $("hint").hidden = false; $("cam").classList.remove("bad");
@@ -432,7 +466,7 @@ async function start() {
 
   call = { id: crypto.randomUUID(), secret: rnd(16) };
   const c = call;
-  await post({ op: "start", call_id: c.id, secret: c.secret, ...(urlEngine ? { engine: urlEngine } : {}) });
+  await post({ op: "start", call_id: c.id, secret: c.secret, ...(urlEngine ? { engine: urlEngine } : {}), ...(urlBrand ? { brand: urlBrand } : {}) });
   if (stale()) return;
   // The start post is no-cors (its reply is unreadable): confirm the call exists, else the agent
   // would run blind (R10).
@@ -443,6 +477,7 @@ async function start() {
     if (stale()) return;
     confirmed = st?.status === "live";
     if (confirmed && ENGINE_ALIAS[st.engine]) eng = engine = ENGINE_ALIAS[st.engine];
+    if (confirmed && st.brand && st.brand !== brand) setBrand(st.brand);
   }
   if (!confirmed) return fail("net");
   if (eng !== "live") { rec?.stop(); rec = null; liveCtx?.mic.close().catch(() => {}); liveCtx = null; }
@@ -475,7 +510,7 @@ async function start() {
     }, BURST_GAP_MS);
   }, GATE_MS));
   timers.push(setInterval(() => flushEv(c), 2000));
-  ev("start", { engine: eng, v: __BUILD__ }); // page build: call-log shows a stale cached page
+  ev("start", { engine: eng, v: __BUILD__, brand }); // page build: call-log shows a stale cached page
   if (rec) ev("rec", { t0: recT0 }); // sync point for the film: recording start, same clock as every event
   // One poll at a time: an older reply never renders after a newer one (R13). A poll asked for while
   // one runs goes right after it.
@@ -593,8 +628,11 @@ document.addEventListener("visibilitychange", async () => {
   video.play().catch(() => {});
   lastGrid = null;
 });
+setBrand(brand);
 setLang(lang);
 show("idle");
+// No ?brand=: take the presenter's pick (one script read, before any call).
+if (!urlBrand) readState("", "").then((st) => st?.brand && st.brand !== brand && setBrand(st.brand));
 
 // Screen QA only (scripts/page-qa.mjs serves the page on localhost): drive states without a call.
 if (location.hostname === "localhost") window.__fh = {

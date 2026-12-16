@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1E3D35">
 <meta name="robots" content="noindex, nofollow">
-<title>Fibre Help</title>
+<title>Home internet help</title>
 <link rel="preload" href="fonts/Anuphan.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="style.css?v=__V__">
 </head>
@@ -44,7 +44,7 @@
 
 <div class="fh" id="app" data-state="idle">
   <header class="fh-top">
-    <span class="fh-mark"><svg class="fh-mk" viewBox="0 0 32 32" aria-hidden="true"><use href="#mk"/></svg><span><b>Fibre</b>Help</span></span>
+    <span class="fh-mark"><span class="fh-plate"><img id="logo" src="brand/ais-3bb-fibre3-logo.png" alt="AIS 3BB Fibre"></span></span>
     <div class="fh-lang" id="lang" role="group" aria-label="Language"><button type="button" data-lang="th" aria-pressed="true">ไทย</button><button type="button" data-lang="en" aria-pressed="false">EN</button></div>
   </header>
 
@@ -123,6 +123,10 @@
         <div class="fh-clock"><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21"/><circle cx="24" cy="24" r="21" id="upArc"/></svg><b id="upTime"></b></div>
         <div><h3 id="upTitle"></h3><p data-t="upP"></p><div class="fh-ticks" id="upTicks"></div></div>
       </div>
+      <div class="fh-step" id="reset" hidden>
+        <span class="fh-ic"><svg class="i"><use id="resetIcon" href="#i-redo"/></svg></span>
+        <div><h3 id="resetTitle"></h3><p id="resetText"></p></div>
+      </div>
       <div class="fh-slots" id="slots" hidden>
         <h3><svg class="i"><use href="#i-cal"/></svg><span data-t="pick"></span></h3>
         <div class="fh-chips" id="chips"></div>
@@ -133,7 +137,7 @@
         <div><small data-t="bookedK"></small><h3 id="bookedLabel"></h3><p id="bookedTech"></p></div>
       </div>
       <div class="fh-say" id="sayRow">
-        <svg class="fh-mk" viewBox="0 0 32 32" aria-hidden="true"><use href="#mk"/></svg>
+        <span class="fh-av" aria-hidden="true"></span>
         <p><small data-t="agent"></small><span id="say"></span></p>
       </div>
     </div>
@@ -143,7 +147,7 @@
     </footer>
     <div class="fh-conn" id="connecting" aria-live="polite">
       <div>
-        <div class="fh-spin"><svg class="fh-mk" viewBox="0 0 32 32" aria-hidden="true"><use href="#mk"/></svg></div>
+        <div class="fh-spin"><span class="fh-av" aria-hidden="true"></span></div>
         <h2 data-t="connH"></h2>
         <p data-t="connP"></p>
         <div class="fh-prog"><div><svg class="i"><use href="#i-check"/></svg><span data-t="connA"></span></div><div class="fh-wait"><i></i><span data-t="connB"></span></div></div>
