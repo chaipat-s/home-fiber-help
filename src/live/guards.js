@@ -77,7 +77,7 @@ export function afterTurn({ state, fah, cust, pick }) {
  *   log(kind, data)                      test log
  */
 export function makeGuard(io) {
-  let heard = null, timer = 0, busy = false, liveBooking = false, booked = false, lastFah = "", ended = false;
+  let heard = null, timer = 0, busy = false, liveBooking = false, booked = false, lastFah = "", ended = false, liveBooked = false;
   const st = () => ({ ...(io.state() || {}), ...(booked ? { booked: io.state()?.booked || { label: "" } } : {}) });
   async function book(slot, why) {
     if (busy || st().booked) return;
@@ -89,8 +89,9 @@ export function makeGuard(io) {
       booked = true;
       await io.quiet();
       const info = JSON.stringify({ slot: r.slot, tech_name: r.tech_name, sms: r.sms });
-      // She already said it was booked: give her the facts silently. Else ask her to confirm once.
-      if (claimsBooked(lastFah)) io.send(`[BOOKED] ${info} (ลูกค้าเลือกเวลาด้วยเสียง ระบบนัดให้แล้วตามนี้ คุณยืนยันกับลูกค้าไปแล้ว ไม่ต้องพูดซ้ำ ไม่ต้องเรียก book_technician)`, false);
+      // She already said it was booked (or Live booked it too and got the result): give her the facts
+      // silently. Else ask her to confirm once.
+      if (liveBooked || claimsBooked(lastFah)) io.send(`[BOOKED] ${info} (ลูกค้าเลือกเวลาด้วยเสียง ระบบนัดให้แล้วตามนี้ คุณยืนยันกับลูกค้าไปแล้ว ไม่ต้องพูดซ้ำ ไม่ต้องเรียก book_technician)`, false);
       else io.send(`(ลูกค้าเลือกเวลาด้วยเสียง ระบบนัดช่างให้แล้ว ไม่ต้องเรียก book_technician อีก ยืนยันเวลาและ SMS กับลูกค้าครั้งเดียว แล้วถามว่ามีอะไรเพิ่มเติมไหม) [BOOKED] ${info}`, true);
     } finally { busy = false; }
   }
@@ -104,7 +105,7 @@ export function makeGuard(io) {
     },
     toolCall(name) { if (name === "book_technician") { liveBooking = true; clearTimeout(timer); } },
     toolDone(name, r) {
-      if (name === "book_technician") { liveBooking = false; if (r?.ok || r?.error === "already_booked") booked = true; }
+      if (name === "book_technician") { liveBooking = false; if (r?.ok || r?.error === "already_booked") { booked = true; liveBooked = true; } }
       if (name === "end_call" && r?.ok) ended = true;
     },
     /** After each of her turns: book what she claimed, correct a false claim, or hang up after a goodbye. */
