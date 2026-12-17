@@ -245,7 +245,7 @@ function tickUp() {
   $("upArc").style.strokeDashoffset = String(132 * (left / STARTUP_S));
 }
 
-let picking = "";
+let picking = "", restartAt = 0;
 function render(s) {
   if (!s) return;
   lastState = s;
@@ -254,8 +254,9 @@ function render(s) {
   const up = !booked && !slots?.length && (card?.path === "starting_up" || Boolean(seen?.starting_up));
   // Trail: what has happened in this call so far.
   if (seen?.ok_lights) trail.add("look");
-  if (up || seen?.diagnosis === "no_power" || card?.path === "no_power") trail.add("restart");
-  if (trail.has("restart") && card?.done) trail.add("back");
+  if ((up || seen?.diagnosis === "no_power" || card?.path === "no_power") && !trail.has("restart")) { trail.add("restart"); restartAt = Date.now(); }
+  // "Back to normal" only once the restart has run a while (17 Dec, a718bfb9: an earlier "normal" card ticked it while the lights were off).
+  if (trail.has("restart") && card?.done && !up && seen?.diagnosis === "normal" && Date.now() - restartAt > 20000) trail.add("back");
   if (s.reset?.status === "done") trail.add("reset");
   if (slots?.length || booked) trail.add("line");
   if (booked) trail.add("booked");
