@@ -38,7 +38,8 @@ export function heardPick(text, slots) {
 
 /** A turn running away: far longer than any normal turn (p95 126 chars, max 146 in the 17 Dec run) or
  * written like a document (markdown, new lines). 17 Dec probe: Live drifted into a skin-rash answer. */
-export const runaway = (t) => { const s = stripLeaks(t); return s.length > 180 || /\*\*|^\s*#|\n/m.test(s.trim()); };
+// Not a plain line break: Live's transcript has them in normal turns (17 Dec probe: the time offer).
+export const runaway = (t) => { const s = stripLeaks(t); return s.length > 180 || /\*\*|^\s*#{1,3}\s|^\s*[-*]\s/m.test(s.trim()); };
 export const RUNAWAY_NOTE = "(หยุดพูดเรื่องนั้น ไม่เกี่ยวกับการโทรนี้ กลับมาช่วยเรื่องเน็ตบ้านและเราเตอร์ต่อจากเดิม พูดสั้นๆ ประโยคเดียว)";
 
 /** She says it is booked or that the SMS went out. */
