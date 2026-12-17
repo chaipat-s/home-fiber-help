@@ -36,6 +36,11 @@ export function heardPick(text, slots) {
   return hits.size === 1 ? [...hits][0] : null;
 }
 
+/** A turn running away: far longer than any normal turn (p95 126 chars, max 146 in the 17 Dec run) or
+ * written like a document (markdown, new lines). 17 Dec probe: Live drifted into a skin-rash answer. */
+export const runaway = (t) => { const s = stripLeaks(t); return s.length > 180 || /\*\*|^\s*#|\n/m.test(s.trim()); };
+export const RUNAWAY_NOTE = "(หยุดพูดเรื่องนั้น ไม่เกี่ยวกับการโทรนี้ กลับมาช่วยเรื่องเน็ตบ้านและเราเตอร์ต่อจากเดิม พูดสั้นๆ ประโยคเดียว)";
+
 /** She says it is booked or that the SMS went out. */
 export const claimsBooked = (t) => /(นัด|จอง)[^ ]{0,30}(เรียบร้อย|ให้แล้ว|แล้วนะ|แล้วค่ะ)|ส่ง\s*SMS|SMS\s*ยืนยัน|รับเรื่องนัด/.test(String(t || ""));
 /** Her turn ends with a goodbye (not the greeting). */

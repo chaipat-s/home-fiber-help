@@ -4,7 +4,7 @@
 // its own reading of tiny router lights was wrong in the 12 Dec phone test. The token comes from the public Function live-token (it locks the
 // prompt, tools and voice; the key never reaches the browser). Tool calls go to the public Function
 // guest-tool, which runs the same code as engine W, and the result goes back to Gemini.
-import { makeGuard, stripLeaks } from "./guards.js";
+import { makeGuard, stripLeaks, runaway, RUNAWAY_NOTE } from "./guards.js";
 
 const HOLD_SPEECH_MS = 1500; // no note while the customer is talking (last transcript chunk this recent, F8)
 
@@ -42,7 +42,7 @@ export async function startLive(opts) {
   let lastFah = ""; // Fah's last completed turn (did she already say goodbye?)
   const said = []; // last turns of both sides: a fresh session after a dropped one carries on from them (14 Dec)
   let ws = null, stopped = false, handle = "", micStream = null, micNode = null;
-  let playAt = 0, sources = [], meText = "", agentText = "";
+  let playAt = 0, sources = [], meText = "", agentText = "", cutTurn = false;
   let pendingKey = "", audioOn = false, talkAt = 0, talking = false, pending = "", sentKey = "", heardAt = 0, toolsBusy = 0, lastState = null;
 
   async function token() {
@@ -123,7 +123,7 @@ export async function startLive(opts) {
     const sc = m.serverContent;
     if (!sc) return;
     if (sc.interrupted) hush();
-    for (const p of sc.modelTurn?.parts ?? []) if (p.inlineData?.data) {
+    for (const p of sc.modelTurn?.parts ?? []) if (p.inlineData?.data && !cutTurn) {
       if (!audioOn) { audioOn = true; opts.onEvent?.("audio"); }
       talking = true; talkAt = Date.now(); play(p.inlineData.data);
     }
@@ -134,7 +134,12 @@ export async function startLive(opts) {
       guard.heard(meText);
       opts.onCaption("user", meText.trim());
     }
-    if (sc.outputTranscription?.text) { agentText += sc.outputTranscription.text; const c = clean(agentText); if (c) opts.onCaption("assistant", c); }
+    if (sc.outputTranscription?.text && !cutTurn) {
+      agentText += sc.outputTranscription.text;
+      // Runaway guard (17 Dec probe): cut her audio at once and steer her back (a new turn interrupts Live).
+      if (runaway(agentText)) { cutTurn = true; hush(); opts.onEvent?.("runaway", { n: agentText.length }); send({ clientContent: { turns: [{ role: "user", parts: [{ text: RUNAWAY_NOTE }] }], turnComplete: true } }); }
+      else { const c = clean(agentText); if (c) opts.onCaption("assistant", c); }
+    }
     if (sc.turnComplete || sc.interrupted) {
       // Test log (rehearsal review): what each side said in this turn.
       if (meText.trim()) { opts.onEvent?.("cust", { text: meText.trim() }); said.push(`ลูกค้า: ${meText.trim().slice(0, 200)}`); }
@@ -142,9 +147,9 @@ export async function startLive(opts) {
       if (clean(agentText)) { opts.onEvent?.("fah", { text: clean(agentText), cut: Boolean(sc.interrupted), tags: /<[^>]*>/.test(agentText) }); said.push(`ผู้ช่วย: ${clean(agentText).slice(0, 240)}`); }
       while (said.length > 14) said.shift();
       // Page guard (17 Dec): book what she claimed, correct a false "booked", hang up after her goodbye.
-      if (agentText) guard.turn(agentText, meText);
+      if (agentText && !cutTurn) guard.turn(agentText, meText);
       if (agentText) turns++;
-      meText = ""; agentText = ""; talking = false; audioOn = false; flush(); }
+      meText = ""; agentText = ""; cutTurn = false; talking = false; audioOn = false; flush(); }
   }
 
   function open(tok, resume) {
