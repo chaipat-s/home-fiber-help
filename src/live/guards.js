@@ -6,7 +6,7 @@
 /** Tool names Live may speak instead of calling (Latin or Thai spelling), and any word with "_". */
 const LEAK = /\s*(?:call:\s*\w+\s*\{[^}]*\}?|book[\s_]*technician|check[\s_]*line|reset[\s_]*signal|end[\s_]*call|บุ[๊้]?ก[\s_]*เทคนิ(?:เชียน|ค)|เช็[คก][\s_]*ไลน์|รีเซ็ต[\s_]*ซิกแนล|เอ็?นด์[\s_]*คอล)/gi;
 const UNDERSCORE = /\s*[A-Za-z0-9]*_[A-Za-z0-9_]*/g; // any other tool-like word (Thai text has no "_")
-export const stripLeaks = (t) => String(t || "").replace(LEAK, "").replace(UNDERSCORE, "").replace(/_/g, "");
+export const stripLeaks = (t) => String(t || "").replace(/와이\s*파이/g, "ไวไฟ").replace(/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u3040-\u30ff\u4e00-\u9fff]+/g, "").replace(LEAK, "").replace(UNDERSCORE, "").replace(/_/g, "");
 /** Which tool a turn's text names instead of calling it ("" if none). */
 export function leakedTool(t) {
   const s = String(t || "");
