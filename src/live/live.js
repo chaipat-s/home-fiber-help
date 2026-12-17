@@ -4,6 +4,8 @@
 // its own reading of tiny router lights was wrong in the 12 Dec phone test. The token comes from the public Function live-token (it locks the
 // prompt, tools and voice; the key never reaches the browser). Tool calls go to the public Function
 // guest-tool, which runs the same code as engine W, and the result goes back to Gemini.
+import { makeGuard, stripLeaks } from "./guards.js";
+
 const HOLD_SPEECH_MS = 1500; // no note while the customer is talking (last transcript chunk this recent, F8)
 
 const b64 = (bytes) => {
@@ -12,7 +14,7 @@ const b64 = (bytes) => {
   return btoa(s);
 };
 // Live's transcript sometimes carries control tags (e.g. "<action>", seen 13 Dec): never show them.
-const clean = (t) => t.replace(/\s*call:\s*\w+\s*\{[^}]*\}?/g, "").replace(/<[^>]*>?/g, "").replace(/\[[^\]]*\]?/g, "").replace(/[\s_|]+$/g, "").replace(/\s+/g, " ").trim(); // also "[calls check_line]" (14 Dec probe)
+const clean = (t) => stripLeaks(t).replace(/<[^>]*>?/g, "").replace(/\[[^\]]*\]?/g, "").replace(/[\s_|]+$/g, "").replace(/\s+/g, " ").trim(); // also "[calls check_line]" (14 Dec probe)
 const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 /** Loads a public script Function and returns what it set on window (cross-origin read). */
@@ -82,6 +84,7 @@ export async function startLive(opts) {
       const out = await script(`${fnBase}/guest-tool?${q}&id=${id}&name=${encodeURIComponent(fc.name)}&args=${args}&t=${Date.now()}`, () => window.__fvTool?.[id], 20000);
       const r = out ?? { error: "no_reply" };
       opts.onEvent?.("toolres", { name: fc.name, err: String(r.error || ""), slots: r.slots?.length ?? null, ok: Boolean(r.ok) });
+      guard.toolDone(fc.name, r);
       return { id: fc.id, name: fc.name, response: r };
     }));
     // end_call after the goodbye: no result back, so Live has nothing to answer (14 Dec probes: a second
@@ -96,10 +99,26 @@ export async function startLive(opts) {
 
   const send = (m) => { if (ws?.readyState !== 1) return false; ws.send(JSON.stringify(m)); return true; };
 
+  /** One tool run by the page itself (guard, tap): its reply does not go to Live. */
+  const runTool = async (name, args) => {
+    const id = `pg${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const r = await script(`${fnBase}/guest-tool?${q}&id=${id}&name=${name}&args=${encodeURIComponent(JSON.stringify(args))}&t=${Date.now()}`, () => window.__fvTool?.[id], 20000);
+    opts.onEvent?.("pagetool", { name, ok: Boolean(r?.ok), err: String(r?.error || "") });
+    return r ?? { error: "no_reply" };
+  };
+  const guard = makeGuard({
+    tool: runTool,
+    send: (text, complete) => { send({ clientContent: { turns: [{ role: "user", parts: [{ text }] }], turnComplete: complete } }); if (complete) { talking = true; talkAt = Date.now(); } },
+    state: () => lastState,
+    // Her current turn is over: not talking and her audio played out (at most 8 s).
+    quiet: () => new Promise((done) => { const t0 = Date.now(); const tick = () => ((!talking && ctx.play.currentTime >= playAt) || Date.now() - t0 > 8000 ? done() : setTimeout(tick, 200)); setTimeout(tick, 300); }),
+    log: (k, d) => opts.onEvent?.(k, d),
+  });
+
   async function onMessage(ev) {
     const m = JSON.parse(typeof ev.data === "string" ? ev.data : await ev.data.text());
     if (m.sessionResumptionUpdate?.newHandle) handle = m.sessionResumptionUpdate.newHandle;
-    if (m.toolCall?.functionCalls?.length) { m.toolCall.functionCalls.forEach((fc) => opts.onEvent?.("tool", { name: fc.name })); tools(m.toolCall.functionCalls); }
+    if (m.toolCall?.functionCalls?.length) { m.toolCall.functionCalls.forEach((fc) => { opts.onEvent?.("tool", { name: fc.name }); guard.toolCall(fc.name); }); tools(m.toolCall.functionCalls); }
     if (m.goAway) reconnect();
     const sc = m.serverContent;
     if (!sc) return;
@@ -112,6 +131,7 @@ export async function startLive(opts) {
       if (!meText) opts.onSpeech?.();
       heardAt = Date.now();
       meText += sc.inputTranscription.text;
+      guard.heard(meText);
       opts.onCaption("user", meText.trim());
     }
     if (sc.outputTranscription?.text) { agentText += sc.outputTranscription.text; const c = clean(agentText); if (c) opts.onCaption("assistant", c); }
@@ -121,10 +141,8 @@ export async function startLive(opts) {
       if (clean(agentText)) lastFah = clean(agentText);
       if (clean(agentText)) { opts.onEvent?.("fah", { text: clean(agentText), cut: Boolean(sc.interrupted), tags: /<[^>]*>/.test(agentText) }); said.push(`ผู้ช่วย: ${clean(agentText).slice(0, 240)}`); }
       while (said.length > 14) said.shift();
-      // Live sometimes writes a tool call as speech text (16 Dec probe, 1 in 10: "call:end_call{outcome:...}").
-      // Run it for real so the call still ends and the outcome is saved.
-      const fake = /call:\s*end_call\s*\{[^}]*outcome:\s*"?(\w+)/.exec(agentText);
-      if (fake) { opts.onEvent?.("fake_tool", { name: "end_call" }); tools([{ id: `fake${Date.now()}`, name: "end_call", args: { outcome: fake[1], summary: "" } }]); }
+      // Page guard (17 Dec): book what she claimed, correct a false "booked", hang up after her goodbye.
+      if (agentText) guard.turn(agentText, meText);
       if (agentText) turns++;
       meText = ""; agentText = ""; talking = false; audioOn = false; flush(); }
   }
@@ -241,6 +259,7 @@ export async function startLive(opts) {
         const args = encodeURIComponent(JSON.stringify({ slot_id: slot.id }));
         const r = await script(`${fnBase}/guest-tool?${q}&id=${id}&name=book_technician&args=${args}&t=${Date.now()}`, () => window.__fvTool?.[id], 20000);
         opts.onEvent?.("tap", { ok: Boolean(r?.ok), err: String(r?.error || "") });
+        guard.toolDone("book_technician", r);
         const text = r?.ok
           ? `(ลูกค้าแตะเลือกเวลานัดบนหน้าจอ ระบบนัดช่างให้แล้ว ไม่ต้องเรียก book_technician อีก) [BOOKED] ${JSON.stringify({ slot: r.slot, tech_name: r.tech_name, sms: r.sms })}`
           : `(ลูกค้าแตะเลือก "${slot.label}" บนหน้าจอ แต่นัดไม่สำเร็จ) [TOOL] ${JSON.stringify(r ?? { error: "no_reply" })}`;
